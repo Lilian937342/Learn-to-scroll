@@ -2,14 +2,17 @@ import { computed, ref } from 'vue';
 import type { SwipeDirection } from '@/types/card';
 
 interface UseSwipeGestureOptions {
-  thresholdPx?: number;
+  thresholdPx?: number | (() => number);
   velocityThreshold?: number;
   exitDurationMs?: number;
   onCommit: (direction: SwipeDirection) => void;
 }
 
 export function useSwipeGesture(options: UseSwipeGestureOptions) {
-  const thresholdPx = options.thresholdPx ?? 92;
+  const getThresholdPx = () =>
+    typeof options.thresholdPx === 'function'
+      ? options.thresholdPx()
+      : (options.thresholdPx ?? 92);
   const velocityThreshold = options.velocityThreshold ?? 0.55;
   const exitDurationMs = options.exitDurationMs ?? 220;
 
@@ -43,7 +46,7 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
   const intentProgress = computed(() => {
     if (committedDirection.value) return 1;
     const distance = Math.max(Math.abs(offsetX.value), Math.abs(offsetY.value));
-    return Math.min(1, distance / thresholdPx);
+    return Math.min(1, distance / getThresholdPx());
   });
 
   const cardStyle = computed(() => {
@@ -164,7 +167,7 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     const dominantDistance = Math.max(absX, absY);
     const velocity = dominantDistance / elapsed;
 
-    if (dominantDistance >= thresholdPx || (dominantDistance >= 36 && velocity >= velocityThreshold)) {
+    if (dominantDistance >= getThresholdPx() || (dominantDistance >= 36 && velocity >= velocityThreshold)) {
       const direction: SwipeDirection =
         absX >= absY ? (dx > 0 ? 'right' : 'left') : dy < 0 ? 'up' : 'down';
       flyOut(direction);

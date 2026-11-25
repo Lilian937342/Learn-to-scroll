@@ -38,6 +38,35 @@
   -webkit-user-select: none;
 }
 
+.nav-forward-enter-active,
+.nav-forward-leave-active,
+.nav-back-enter-active,
+.nav-back-leave-active {
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease-out;
+}
+
+.nav-forward-enter-from {
+  opacity: 0;
+  transform: translate3d(20px, 0, 0);
+}
+
+.nav-forward-leave-to {
+  opacity: 0;
+  transform: translate3d(-12px, 0, 0);
+}
+
+.nav-back-enter-from {
+  opacity: 0;
+  transform: translate3d(-20px, 0, 0);
+}
+
+.nav-back-leave-to {
+  opacity: 0;
+  transform: translate3d(12px, 0, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -8,34 +8,35 @@ const REFILL_THRESHOLD = 8;
 const REFILL_BATCH_SIZE = 12;
 const VISIBLE_DEPTH = 4;
 
+const nextSequence = ref(1);
+const batchesLoaded = ref(0);
+const queue = ref<DeckCard[]>([]);
+const history = ref<SortedEntry[]>([]);
+
+const buckets = reactive<Record<SwipeDirection, SortedEntry[]>>({
+  up: [],
+  right: [],
+  down: [],
+  left: [],
+});
+
+function loadMoreCards(count: number) {
+  const batch = generateCardBatch(nextSequence.value, count);
+  nextSequence.value += count;
+  batchesLoaded.value += 1;
+  queue.value.push(...batch);
+}
+
+function ensureBuffer() {
+  if (queue.value.length < REFILL_THRESHOLD) {
+    loadMoreCards(REFILL_BATCH_SIZE);
+  }
+}
+
+// Seed initial pile once per app session.
+loadMoreCards(INITIAL_BATCH_SIZE);
+
 export function useInfiniteDeck() {
-  const nextSequence = ref(1);
-  const batchesLoaded = ref(0);
-  const queue = ref<DeckCard[]>([]);
-  const history = ref<SortedEntry[]>([]);
-
-  const buckets = reactive<Record<SwipeDirection, SortedEntry[]>>({
-    up: [],
-    right: [],
-    down: [],
-    left: [],
-  });
-
-  function loadMoreCards(count: number) {
-    const batch = generateCardBatch(nextSequence.value, count);
-    nextSequence.value += count;
-    batchesLoaded.value += 1;
-    queue.value.push(...batch);
-  }
-
-  function ensureBuffer() {
-    if (queue.value.length < REFILL_THRESHOLD) {
-      loadMoreCards(REFILL_BATCH_SIZE);
-    }
-  }
-
-  // Seed initial pile immediately.
-  loadMoreCards(INITIAL_BATCH_SIZE);
 
   const visibleCards = computed(() => queue.value.slice(0, VISIBLE_DEPTH));
   const topCard = computed<DeckCard | null>(() => queue.value[0] ?? null);

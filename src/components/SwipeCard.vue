@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Layers } from 'lucide-vue-next';
-import { DIRECTION_CONFIG, type DeckCard, type SwipeDirection } from '@/types/card';
+import { useSettings } from '@/composables/useSettings';
+import type { DeckCard, SwipeDirection } from '@/types/card';
 
 const props = defineProps<{
   card: DeckCard;
@@ -11,6 +12,7 @@ const props = defineProps<{
   showHint?: boolean;
 }>();
 
+const { getDirectionMeta } = useSettings();
 const imageFailed = ref(false);
 
 watch(
@@ -23,7 +25,7 @@ watch(
 const sequenceLabel = computed(() => String(props.card.sequence).padStart(3, '0'));
 
 const activeMeta = computed(() =>
-  props.activeDirection ? DIRECTION_CONFIG[props.activeDirection] : null,
+  props.activeDirection ? getDirectionMeta(props.activeDirection) : null,
 );
 
 const stampOpacity = computed(() => {

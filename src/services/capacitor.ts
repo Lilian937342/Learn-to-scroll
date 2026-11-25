@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { useSettings } from '@/composables/useSettings';
 import type { SwipeDirection } from '@/types/card';
 
 export function getPlatformLabel(): string {
@@ -30,6 +31,9 @@ export async function initNativeShell(): Promise<void> {
 }
 
 export async function triggerSortHaptic(direction: SwipeDirection): Promise<void> {
+  const { settings } = useSettings();
+  if (!settings.hapticsEnabled) return;
+
   const style = direction === 'up' || direction === 'right' ? ImpactStyle.Medium : ImpactStyle.Light;
 
   if (Capacitor.isNativePlatform()) {
@@ -51,6 +55,9 @@ export async function triggerSortHaptic(direction: SwipeDirection): Promise<void
 }
 
 export async function triggerUndoHaptic(): Promise<void> {
+  const { settings } = useSettings();
+  if (!settings.hapticsEnabled) return;
+
   if (Capacitor.isNativePlatform()) {
     try {
       await Haptics.impact({ style: ImpactStyle.Light });

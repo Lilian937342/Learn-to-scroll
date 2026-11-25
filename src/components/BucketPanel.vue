@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw } from 'lucide-vue-next';
-import {
-  DIRECTION_CONFIG,
-  DIRECTIONS,
-  type SortedEntry,
-  type SwipeDirection,
-} from '@/types/card';
+import { useSettings } from '@/composables/useSettings';
+import { DIRECTIONS, type SortedEntry, type SwipeDirection } from '@/types/card';
 
 const props = defineProps<{
   buckets: Record<SwipeDirection, SortedEntry[]>;
@@ -18,10 +14,11 @@ const emit = defineEmits<{
   restore: [direction: SwipeDirection, cardId: string];
 }>();
 
+const { getDirectionMeta } = useSettings();
 const selectedDirection = ref<SwipeDirection>('up');
 
 const activeEntries = computed(() => props.buckets[selectedDirection.value]);
-const activeMeta = computed(() => DIRECTION_CONFIG[selectedDirection.value]);
+const activeMeta = computed(() => getDirectionMeta(selectedDirection.value));
 
 function getIcon(direction: SwipeDirection) {
   switch (direction) {
@@ -66,7 +63,7 @@ function getIcon(direction: SwipeDirection) {
           "
           @click="selectedDirection = dir"
         >
-          <span>{{ DIRECTION_CONFIG[dir].label }}</span>
+          <span class="max-w-full truncate">{{ getDirectionMeta(dir).label }}</span>
           <span class="mt-0.5 font-mono text-[11px] opacity-75 tabular-nums">
             {{ buckets[dir].length }}
           </span>
