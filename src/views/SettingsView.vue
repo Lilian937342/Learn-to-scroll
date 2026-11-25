@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw } from 'lucide-vue-next';
 import { useInfiniteDeck } from '@/composables/useInfiniteDeck';
 import { useSettings, type SwipeSensitivity } from '@/composables/useSettings';
+import { getDatabaseStatus } from '@/db/client';
 import { getPlatformLabel, isNativeApp } from '@/services/capacitor';
 import { navigateBack } from '@/services/navigation';
 import { DIRECTION_CONFIG, DIRECTIONS, type SwipeDirection } from '@/types/card';
@@ -21,6 +22,7 @@ const {
 
 const platformLabel = computed(() => getPlatformLabel());
 const nativeShell = computed(() => isNativeApp());
+const dbStatus = computed(() => getDatabaseStatus());
 
 const sensitivityOptions: { value: SwipeSensitivity; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -289,6 +291,18 @@ onBeforeUnmount(() => {
               <RotateCcw class="h-3.5 w-3.5" />
               <span>Reset deck</span>
             </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-4 px-5 py-4 text-sm">
+            <span class="text-[#52524E]">Local database</span>
+            <span class="font-mono text-xs text-[#141413] tabular-nums">
+              {{
+                dbStatus.engine === 'capacitor-sqlite'
+                  ? 'Drizzle · @capacitor-community/sqlite'
+                  : 'Drizzle · SQLite (Web)'
+              }}
+              · {{ deck.totalStoredCards.value }} rows
+            </span>
           </div>
 
           <div class="flex items-center justify-between gap-4 px-5 py-4 text-sm">

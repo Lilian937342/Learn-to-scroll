@@ -26,7 +26,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   requestSort: [direction: SwipeDirection];
-  updateBridgeSummary: [cardId: string, summary: string];
+  updateBridgeSummary: [cardId: string, summary: string, data?: Record<string, unknown>];
 }>();
 
 const { getDirectionMeta } = useSettings();
@@ -68,9 +68,9 @@ const directionIcon = computed(() => {
   }
 });
 
-function handleMiniAppState(summary: string) {
+function handleMiniAppState(summary: string, data?: Record<string, unknown>) {
   bridgeStatus.value = summary;
-  emit('updateBridgeSummary', props.card.id, summary);
+  emit('updateBridgeSummary', props.card.id, summary, data);
 }
 
 function handleMiniAppPong(latencyMs: number) {

@@ -1,5 +1,16 @@
 import { computed, reactive, ref } from 'vue';
 import { generateCardBatch } from '@/data/cardGenerator';
+import {
+  clearAllCards,
+  getAppStateValue,
+  insertCards,
+  loadQueuedCards,
+  loadSortedEntries,
+  markCardSorted,
+  restoreCardToQueue,
+  setAppStateValue,
+  updateCardBridgeState,
+} from '@/db/repositories/cardRepository';
 import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
 import type { DeckCard, SortedEntry, SwipeDirection } from '@/types/card';
 
@@ -8,10 +19,14 @@ const REFILL_THRESHOLD = 8;
 const REFILL_BATCH_SIZE = 12;
 const VISIBLE_DEPTH = 4;
 
+const STATE_KEY_NEXT_SEQUENCE = 'deck:next_sequence';
+const STATE_KEY_BATCHES_LOADED = 'deck:batches_loaded';
+
 const nextSequence = ref(1);
 const batchesLoaded = ref(0);
 const queue = ref<DeckCard[]>([]);
 const history = ref<SortedEntry[]>([]);
+const hydrated = ref(false);
 
 const buckets = reactive<Record<SwipeDirection, SortedEntry[]>>({
   up: [],
@@ -20,27 +35,96 @@ const buckets = reactive<Record<SwipeDirection, SortedEntry[]>>({
   left: [],
 });
 
-function loadMoreCards(count: number) {
+let writeQueue: Promise<void> = Promise.resolve();
+
+function enqueueDbWrite(task: () => Promise<void>) {
+  writeQueue = writeQueue
+    .then(task)
+    .catch(() => {
+      // Keep UI responsive even if local persistence fails in restricted webviews.
+    });
+}
+
+function appendBatch(count: number, persist: boolean) {
   const batch = generateCardBatch(nextSequence.value, count);
   nextSequence.value += count;
   batchesLoaded.value += 1;
   queue.value.push(...batch);
+
+  if (persist) {
+    const seqSnapshot = nextSequence.value;
+    const batchesSnapshot = batchesLoaded.value;
+    enqueueDbWrite(async () => {
+      await insertCards(batch);
+      await setAppStateValue(STATE_KEY_NEXT_SEQUENCE, seqSnapshot);
+      await setAppStateValue(STATE_KEY_BATCHES_LOADED, batchesSnapshot);
+    });
+  }
 }
 
 function ensureBuffer() {
   if (queue.value.length < REFILL_THRESHOLD) {
-    loadMoreCards(REFILL_BATCH_SIZE);
+    appendBatch(REFILL_BATCH_SIZE, true);
   }
 }
 
-// Seed initial pile once per app session.
-loadMoreCards(INITIAL_BATCH_SIZE);
+export async function hydrateDeckFromDb(): Promise<void> {
+  if (hydrated.value) return;
+
+  try {
+    const [storedQueued, storedSorted, storedNextSeq, storedBatches] = await Promise.all([
+      loadQueuedCards(),
+      loadSortedEntries(),
+      getAppStateValue<number>(STATE_KEY_NEXT_SEQUENCE),
+      getAppStateValue<number>(STATE_KEY_BATCHES_LOADED),
+    ]);
+
+    buckets.up = [];
+    buckets.right = [];
+    buckets.down = [];
+    buckets.left = [];
+
+    if (storedQueued.length > 0 || storedSorted.length > 0) {
+      queue.value = storedQueued;
+      history.value = storedSorted;
+
+      for (const entry of storedSorted) {
+        buckets[entry.direction].push(entry);
+      }
+
+      const maxKnownSeq = Math.max(
+        0,
+        ...storedQueued.map((c) => c.sequence),
+        ...storedSorted.map((e) => e.card.sequence),
+      );
+      nextSequence.value = Math.max(storedNextSeq ?? 1, maxKnownSeq + 1);
+      batchesLoaded.value = storedBatches ?? 1;
+
+      if (queue.value.length < REFILL_THRESHOLD) {
+        appendBatch(REFILL_BATCH_SIZE, true);
+      }
+    } else {
+      queue.value = [];
+      history.value = [];
+      nextSequence.value = 1;
+      batchesLoaded.value = 0;
+      appendBatch(INITIAL_BATCH_SIZE, true);
+    }
+  } catch {
+    // Fallback cleanly to in-memory seed if SQLite initialization fails.
+    if (queue.value.length === 0) {
+      appendBatch(INITIAL_BATCH_SIZE, false);
+    }
+  } finally {
+    hydrated.value = true;
+  }
+}
 
 export function useInfiniteDeck() {
-
   const visibleCards = computed(() => queue.value.slice(0, VISIBLE_DEPTH));
   const topCard = computed<DeckCard | null>(() => queue.value[0] ?? null);
   const totalSorted = computed(() => history.value.length);
+  const totalStoredCards = computed(() => queue.value.length + history.value.length);
   const canUndo = computed(() => history.value.length > 0);
   const lastAction = computed<SortedEntry | null>(() => history.value[0] ?? null);
 
@@ -48,14 +132,20 @@ export function useInfiniteDeck() {
     const current = queue.value.shift();
     if (!current) return null;
 
+    const sortedAt = Date.now();
     const entry: SortedEntry = {
       card: current,
       direction,
-      sortedAt: Date.now(),
+      sortedAt,
     };
 
     buckets[direction].unshift(entry);
     history.value.unshift(entry);
+
+    enqueueDbWrite(async () => {
+      await markCardSorted(current.id, direction, sortedAt, current.bridgeSummary);
+    });
+
     ensureBuffer();
     void triggerSortHaptic(direction);
 
@@ -73,6 +163,11 @@ export function useInfiniteDeck() {
     }
 
     queue.value.unshift(last.card);
+
+    enqueueDbWrite(async () => {
+      await restoreCardToQueue(last.card.id);
+    });
+
     void triggerUndoHaptic();
     return last;
   }
@@ -89,15 +184,28 @@ export function useInfiniteDeck() {
     }
 
     queue.value.unshift(entry.card);
+
+    enqueueDbWrite(async () => {
+      await restoreCardToQueue(entry.card.id);
+    });
+
     void triggerUndoHaptic();
     return true;
   }
 
-  function updateCardBridgeSummary(cardId: string, summary: string) {
+  function updateCardBridgeSummary(
+    cardId: string,
+    summary: string,
+    data?: Record<string, unknown>,
+  ) {
     const target = queue.value.find((item) => item.id === cardId);
     if (target) {
       target.bridgeSummary = summary;
     }
+
+    enqueueDbWrite(async () => {
+      await updateCardBridgeState(cardId, summary, data);
+    });
   }
 
   function resetDeck() {
@@ -109,7 +217,18 @@ export function useInfiniteDeck() {
     buckets.left = [];
     nextSequence.value = 1;
     batchesLoaded.value = 0;
-    loadMoreCards(INITIAL_BATCH_SIZE);
+
+    const initialBatch = generateCardBatch(1, INITIAL_BATCH_SIZE);
+    nextSequence.value = INITIAL_BATCH_SIZE + 1;
+    batchesLoaded.value = 1;
+    queue.value.push(...initialBatch);
+
+    enqueueDbWrite(async () => {
+      await clearAllCards();
+      await insertCards(initialBatch);
+      await setAppStateValue(STATE_KEY_NEXT_SEQUENCE, INITIAL_BATCH_SIZE + 1);
+      await setAppStateValue(STATE_KEY_BATCHES_LOADED, 1);
+    });
   }
 
   return {
@@ -118,9 +237,11 @@ export function useInfiniteDeck() {
     buckets,
     history,
     totalSorted,
+    totalStoredCards,
     batchesLoaded,
     canUndo,
     lastAction,
+    hydrated,
     queueLength: computed(() => queue.value.length),
     sortTopCard,
     undoLastSort,

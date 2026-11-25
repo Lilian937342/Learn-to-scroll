@@ -1,4 +1,5 @@
 import { computed, reactive, watch } from 'vue';
+import { getAppStateValue, setAppStateValue } from '@/db/repositories/cardRepository';
 import { DIRECTION_CONFIG, type DirectionMeta, type SwipeDirection } from '@/types/card';
 
 export type SwipeSensitivity = 'light' | 'balanced' | 'firm';
@@ -11,6 +12,7 @@ export interface AppSettings {
 }
 
 const STORAGE_KEY = 'quadsort:settings:v1';
+const DB_STATE_KEY = 'app:settings';
 
 const DEFAULT_SETTINGS: AppSettings = {
   hapticsEnabled: true,
@@ -30,6 +32,31 @@ const SENSITIVITY_THRESHOLDS: Record<SwipeSensitivity, number> = {
   firm: 120,
 };
 
+function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
+  return {
+    hapticsEnabled:
+      typeof parsed.hapticsEnabled === 'boolean'
+        ? parsed.hapticsEnabled
+        : DEFAULT_SETTINGS.hapticsEnabled,
+    swipeSensitivity:
+      parsed.swipeSensitivity === 'light' ||
+      parsed.swipeSensitivity === 'balanced' ||
+      parsed.swipeSensitivity === 'firm'
+        ? parsed.swipeSensitivity
+        : DEFAULT_SETTINGS.swipeSensitivity,
+    showCompassHints:
+      typeof parsed.showCompassHints === 'boolean'
+        ? parsed.showCompassHints
+        : DEFAULT_SETTINGS.showCompassHints,
+    directionLabels: {
+      up: parsed.directionLabels?.up?.trim() || DEFAULT_SETTINGS.directionLabels.up,
+      right: parsed.directionLabels?.right?.trim() || DEFAULT_SETTINGS.directionLabels.right,
+      down: parsed.directionLabels?.down?.trim() || DEFAULT_SETTINGS.directionLabels.down,
+      left: parsed.directionLabels?.left?.trim() || DEFAULT_SETTINGS.directionLabels.left,
+    },
+  };
+}
+
 function loadInitialSettings(): AppSettings {
   if (typeof window === 'undefined') {
     return structuredClone(DEFAULT_SETTINGS);
@@ -38,45 +65,65 @@ function loadInitialSettings(): AppSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_SETTINGS);
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-
-    return {
-      hapticsEnabled:
-        typeof parsed.hapticsEnabled === 'boolean'
-          ? parsed.hapticsEnabled
-          : DEFAULT_SETTINGS.hapticsEnabled,
-      swipeSensitivity:
-        parsed.swipeSensitivity === 'light' ||
-        parsed.swipeSensitivity === 'balanced' ||
-        parsed.swipeSensitivity === 'firm'
-          ? parsed.swipeSensitivity
-          : DEFAULT_SETTINGS.swipeSensitivity,
-      showCompassHints:
-        typeof parsed.showCompassHints === 'boolean'
-          ? parsed.showCompassHints
-          : DEFAULT_SETTINGS.showCompassHints,
-      directionLabels: {
-        up: parsed.directionLabels?.up?.trim() || DEFAULT_SETTINGS.directionLabels.up,
-        right: parsed.directionLabels?.right?.trim() || DEFAULT_SETTINGS.directionLabels.right,
-        down: parsed.directionLabels?.down?.trim() || DEFAULT_SETTINGS.directionLabels.down,
-        left: parsed.directionLabels?.left?.trim() || DEFAULT_SETTINGS.directionLabels.left,
-      },
-    };
+    return normalizeParsedSettings(JSON.parse(raw) as Partial<AppSettings>);
   } catch {
     return structuredClone(DEFAULT_SETTINGS);
   }
 }
 
 const settings = reactive<AppSettings>(loadInitialSettings());
+let isHydratingFromDb = false;
+
+export async function hydrateSettingsFromDb(): Promise<void> {
+  try {
+    const stored = await getAppStateValue<Partial<AppSettings>>(DB_STATE_KEY);
+    if (!stored) {
+      await setAppStateValue(DB_STATE_KEY, {
+        hapticsEnabled: settings.hapticsEnabled,
+        swipeSensitivity: settings.swipeSensitivity,
+        showCompassHints: settings.showCompassHints,
+        directionLabels: { ...settings.directionLabels },
+      });
+      return;
+    }
+
+    const normalized = normalizeParsedSettings(stored);
+    isHydratingFromDb = true;
+    settings.hapticsEnabled = normalized.hapticsEnabled;
+    settings.swipeSensitivity = normalized.swipeSensitivity;
+    settings.showCompassHints = normalized.showCompassHints;
+    settings.directionLabels.up = normalized.directionLabels.up;
+    settings.directionLabels.right = normalized.directionLabels.right;
+    settings.directionLabels.down = normalized.directionLabels.down;
+    settings.directionLabels.left = normalized.directionLabels.left;
+    isHydratingFromDb = false;
+  } catch {
+    isHydratingFromDb = false;
+  }
+}
 
 watch(
   settings,
   (next) => {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota or private browsing errors.
+    const snapshot: AppSettings = {
+      hapticsEnabled: next.hapticsEnabled,
+      swipeSensitivity: next.swipeSensitivity,
+      showCompassHints: next.showCompassHints,
+      directionLabels: { ...next.directionLabels },
+    };
+
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      } catch {
+        // Ignore storage quota or private browsing errors.
+      }
+    }
+
+    if (!isHydratingFromDb) {
+      void setAppStateValue(DB_STATE_KEY, snapshot).catch(() => {
+        // Ignore transient write failures.
+      });
     }
   },
   { deep: true },

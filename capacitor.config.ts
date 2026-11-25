@@ -19,6 +19,17 @@ const config: CapacitorConfig = {
       style: 'DARK',
       backgroundColor: '#F7F7F5',
     },
+    CapacitorSQLite: {
+      iosDatabaseLocation: 'Library/CapacitorDatabase',
+      iosIsEncryption: false,
+      iosBiometric: {
+        biometricAuth: false,
+      },
+      androidIsEncryption: false,
+      androidBiometric: {
+        biometricAuth: false,
+      },
+    },
   },
 };
 

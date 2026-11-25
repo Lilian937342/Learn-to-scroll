@@ -14,7 +14,7 @@ defineProps<{
 
 const emit = defineEmits<{
   sort: [direction: SwipeDirection];
-  updateBridgeSummary: [cardId: string, summary: string];
+  updateBridgeSummary: [cardId: string, summary: string, data?: Record<string, unknown>];
 }>();
 
 const { settings, swipeThresholdPx, getDirectionMeta } = useSettings();
@@ -146,7 +146,7 @@ defineExpose({
             :intent-progress="index === 0 ? gesture.intentProgress.value : 0"
             :show-hint="totalSorted === 0"
             @request-sort="gesture.triggerSwipe($event)"
-            @update-bridge-summary="(id, summary) => emit('updateBridgeSummary', id, summary)"
+            @update-bridge-summary="(id, summary, data) => emit('updateBridgeSummary', id, summary, data)"
           />
         </div>
       </div>

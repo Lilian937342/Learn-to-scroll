@@ -15,7 +15,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  stateChange: [summary: string];
+  stateChange: [summary: string, data?: Record<string, unknown>];
   requestSort: [direction: SwipeDirection];
   pong: [latencyMs: number];
 }>();
@@ -46,7 +46,7 @@ const bridge = createIframeBridge({
   },
   onMessage: (message: IframeToHostMessage) => {
     if (message.type === 'app:state') {
-      emit('stateChange', message.summary);
+      emit('stateChange', message.summary, message.data);
     } else if (message.type === 'app:haptic') {
       void triggerBridgeHaptic(message.intensity);
     } else if (message.type === 'card:request-sort') {
