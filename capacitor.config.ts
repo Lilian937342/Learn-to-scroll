@@ -6,6 +6,8 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
+    url: "http://192.168.0.45:3001",
+    cleartext: true
   },
   ios: {
     contentInset: 'automatic',
