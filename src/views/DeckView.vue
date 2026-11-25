@@ -151,7 +151,6 @@ onBeforeUnmount(() => {
         class="flex flex-col items-center justify-between px-4 py-4 pb-safe sm:px-8 sm:py-8"
         aria-label="Card sorting pile"
       >
-        <div class="flex w-full flex-1 items-center justify-center py-2">
           <CardStack
             ref="cardStackRef"
             :cards="deck.visibleCards.value"
@@ -160,15 +159,7 @@ onBeforeUnmount(() => {
             @sort="handleDeckCommit"
             @update-bridge-summary="deck.updateCardBridgeSummary"
           />
-        </div>
 
-        <div class="mt-4 w-full pb-2 sm:mt-6">
-          <DirectionDock
-            :can-undo="deck.canUndo.value"
-            @sort="handleTriggerSort"
-            @undo="handleUndo"
-          />
-        </div>
       </section>
 
       <!-- Desktop Side Inspector -->
