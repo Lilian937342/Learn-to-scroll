@@ -1,0 +1,6 @@
+{
+  "name": "Quadsort",
+  "description": "Infinite four-direction card sorting mobile starter built with Vue 3 and CapacitorJS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

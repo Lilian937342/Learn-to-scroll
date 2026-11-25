@@ -1,0 +1,161 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Layers } from 'lucide-vue-next';
+import { DIRECTION_CONFIG, type DeckCard, type SwipeDirection } from '@/types/card';
+
+const props = defineProps<{
+  card: DeckCard;
+  isTop: boolean;
+  activeDirection: SwipeDirection | null;
+  intentProgress: number;
+  showHint?: boolean;
+}>();
+
+const imageFailed = ref(false);
+
+watch(
+  () => props.card.id,
+  () => {
+    imageFailed.value = false;
+  },
+);
+
+const sequenceLabel = computed(() => String(props.card.sequence).padStart(3, '0'));
+
+const activeMeta = computed(() =>
+  props.activeDirection ? DIRECTION_CONFIG[props.activeDirection] : null,
+);
+
+const stampOpacity = computed(() => {
+  if (!props.isTop || !props.activeDirection) return 0;
+  return Math.min(1, Math.max(0, (props.intentProgress - 0.14) / 0.55));
+});
+
+const directionIcon = computed(() => {
+  switch (props.activeDirection) {
+    case 'up':
+      return ArrowUp;
+    case 'right':
+      return ArrowRight;
+    case 'down':
+      return ArrowDown;
+    case 'left':
+      return ArrowLeft;
+    default:
+      return null;
+  }
+});
+</script>
+
+<template>
+  <article
+    class="relative flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white p-5 transition-colors duration-150"
+    :class="
+      isTop
+        ? 'border-[#E2E2DC] shadow-[0_14px_34px_-16px_rgba(20,20,19,0.16)]'
+        : 'border-[#EAEAE5]'
+    "
+  >
+    <!-- Unboxed quiet metadata header -->
+    <div class="flex items-center justify-between gap-3 text-xs text-[#63635E]">
+      <div class="flex min-w-0 items-center gap-1.5 truncate">
+        <span class="font-medium text-[#2A2A28]">{{ card.category }}</span>
+        <span aria-hidden="true">·</span>
+        <span class="truncate">{{ card.source }}</span>
+        <span aria-hidden="true">·</span>
+        <span class="shrink-0">{{ card.readTime }}</span>
+      </div>
+      <span class="shrink-0 font-mono text-[11px] font-medium text-[#7A7A74] tabular-nums">
+        #{{ sequenceLabel }}
+      </span>
+    </div>
+
+    <!-- Visual media slot (when card has imagery) with resilient fallback -->
+    <div
+      v-if="card.imageUrl"
+      class="relative mt-4 aspect-[4/3] w-full overflow-hidden rounded-[14px]"
+      :style="{ backgroundColor: card.accentTone }"
+    >
+      <img
+        v-if="!imageFailed"
+        :src="card.imageUrl"
+        :alt="card.imageAlt || card.title"
+        referrerpolicy="no-referrer"
+        draggable="false"
+        class="h-full w-full object-cover pointer-events-none select-none"
+        @error="imageFailed = true"
+      />
+      <div
+        v-else
+        class="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center text-[#52524E]"
+      >
+        <Layers class="h-6 w-6 opacity-60" />
+        <span class="text-xs font-medium">{{ card.category }}</span>
+      </div>
+    </div>
+
+    <!-- Editorial typographic surface (for note cards without photography) -->
+    <div
+      v-else
+      class="mt-4 flex flex-1 flex-col justify-between rounded-[14px] p-5"
+      :style="{ backgroundColor: card.accentTone }"
+    >
+      <span class="font-mono text-xs text-[#52524E] tabular-nums">
+        Note {{ sequenceLabel }}
+      </span>
+      <h2
+        class="mt-6 text-2xl font-semibold leading-[1.2] tracking-[-0.02em] text-[#141413] text-balance"
+      >
+        {{ card.title }}
+      </h2>
+    </div>
+
+    <!-- Card copy -->
+    <div class="mt-4 flex flex-1 flex-col justify-between">
+      <div>
+        <h2
+          v-if="card.imageUrl"
+          class="text-xl font-semibold leading-[1.25] tracking-[-0.015em] text-[#141413] text-balance"
+        >
+          {{ card.title }}
+        </h2>
+        <p
+          class="text-[15px] leading-[1.55] text-[#52524E]"
+          :class="card.imageUrl ? 'mt-2' : 'mt-1'"
+        >
+          {{ card.summary }}
+        </p>
+      </div>
+
+      <div
+        v-if="showHint && isTop"
+        class="mt-4 border-t border-[#F0F0EC] pt-3 text-xs text-[#7A7A74]"
+      >
+        Drag card up, right, down, or left to sort
+      </div>
+    </div>
+
+    <!-- High-contrast directional intent overlay (icon + text, never color alone) -->
+    <div
+      v-if="isTop && activeMeta && stampOpacity > 0"
+      class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[24px] transition-opacity duration-75"
+      :style="{
+        opacity: stampOpacity,
+        backgroundColor: `${activeMeta.softBg}D9`,
+      }"
+    >
+      <div
+        class="flex items-center gap-2.5 rounded-2xl border bg-white px-5 py-3 shadow-sm"
+        :style="{
+          borderColor: activeMeta.borderColor,
+          color: activeMeta.textColor,
+        }"
+      >
+        <component :is="directionIcon" class="h-5 w-5 shrink-0" :stroke-width="2.25" />
+        <span class="font-display text-lg font-semibold tracking-tight whitespace-nowrap">
+          {{ activeMeta.label }}
+        </span>
+      </div>
+    </div>
+  </article>
+</template>
