@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Palette Mixer</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <div id="swatchPreview" class="swatch">
+        <span id="hexValue" class="hex-code">#2B6CB0</span>
+        <span id="hostTag" class="host-tag">Local bundle</span>
+      </div>
+
+      <div class="sliders">
+        <label class="slider-row">
+          <span>Hue</span>
+          <input id="hueInput" type="range" min="0" max="359" value="211" />
+        </label>
+        <label class="slider-row">
+          <span>Sat</span>
+          <input id="satInput" type="range" min="15" max="90" value="60" />
+        </label>
+        <label class="slider-row">
+          <span>Light</span>
+          <input id="lightInput" type="range" min="22" max="78" value="43" />
+        </label>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="shuffleBtn" class="btn-secondary">Shuffle</button>
+        <button type="button" id="priorityBtn" class="btn-primary">Save swatch</button>
+      </div>
+    </main>
+
+    <script defer src="../shared/bridge.js"></script>
+    <script defer src="./app.js"></script>
+  </body>
+</html>

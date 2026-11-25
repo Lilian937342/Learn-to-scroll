@@ -55,12 +55,18 @@ export async function triggerSortHaptic(direction: SwipeDirection): Promise<void
 }
 
 export async function triggerUndoHaptic(): Promise<void> {
+  await triggerBridgeHaptic('light');
+}
+
+export async function triggerBridgeHaptic(intensity: 'light' | 'medium'): Promise<void> {
   const { settings } = useSettings();
   if (!settings.hapticsEnabled) return;
 
+  const style = intensity === 'medium' ? ImpactStyle.Medium : ImpactStyle.Light;
+
   if (Capacitor.isNativePlatform()) {
     try {
-      await Haptics.impact({ style: ImpactStyle.Light });
+      await Haptics.impact({ style });
       return;
     } catch {
       // Ignore unavailable haptics.
@@ -69,7 +75,7 @@ export async function triggerUndoHaptic(): Promise<void> {
 
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     try {
-      navigator.vibrate(6);
+      navigator.vibrate(intensity === 'medium' ? 12 : 6);
     } catch {
       // Ignore vibration errors.
     }

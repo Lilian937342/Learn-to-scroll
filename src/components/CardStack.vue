@@ -14,6 +14,7 @@ defineProps<{
 
 const emit = defineEmits<{
   sort: [direction: SwipeDirection];
+  updateBridgeSummary: [cardId: string, summary: string];
 }>();
 
 const { settings, swipeThresholdPx, getDirectionMeta } = useSettings();
@@ -120,7 +121,7 @@ defineExpose({
       </button>
 
       <!-- Card Pile Viewport -->
-      <div class="relative h-[430px] w-full max-w-[348px] sm:h-[468px] sm:max-w-[372px]">
+      <div class="relative h-[436px] w-full max-w-[348px] sm:h-[472px] sm:max-w-[372px]">
         <div
           v-for="(card, index) in cards"
           :key="card.id"
@@ -139,9 +140,13 @@ defineExpose({
           <SwipeCard
             :card="card"
             :is-top="index === 0"
+            :is-dragging="index === 0 && gesture.isDragging.value"
+            :should-mount-iframe="index <= 1"
             :active-direction="index === 0 ? gesture.activeDirection.value : null"
             :intent-progress="index === 0 ? gesture.intentProgress.value : 0"
             :show-hint="totalSorted === 0"
+            @request-sort="gesture.triggerSwipe($event)"
+            @update-bridge-summary="(id, summary) => emit('updateBridgeSummary', id, summary)"
           />
         </div>
       </div>

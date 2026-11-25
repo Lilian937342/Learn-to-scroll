@@ -93,6 +93,13 @@ export function useInfiniteDeck() {
     return true;
   }
 
+  function updateCardBridgeSummary(cardId: string, summary: string) {
+    const target = queue.value.find((item) => item.id === cardId);
+    if (target) {
+      target.bridgeSummary = summary;
+    }
+  }
+
   function resetDeck() {
     queue.value = [];
     history.value = [];
@@ -118,6 +125,7 @@ export function useInfiniteDeck() {
     sortTopCard,
     undoLastSort,
     restoreFromBucket,
+    updateCardBridgeSummary,
     resetDeck,
   };
 }

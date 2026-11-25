@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Triage Checklist</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <div class="top-row">
+        <span class="title">Release readiness</span>
+        <span id="scoreLabel" class="score">0 / 3</span>
+      </div>
+
+      <div class="list" role="group" aria-label="Checklist items">
+        <button type="button" class="check-item" data-index="0" aria-pressed="false">
+          <span class="box" aria-hidden="true"></span>
+          <span class="label">Offline assets verified</span>
+        </button>
+        <button type="button" class="check-item" data-index="1" aria-pressed="false">
+          <span class="box" aria-hidden="true"></span>
+          <span class="label">Back button tested on device</span>
+        </button>
+        <button type="button" class="check-item" data-index="2" aria-pressed="false">
+          <span class="box" aria-hidden="true"></span>
+          <span class="label">Haptics calibrated</span>
+        </button>
+      </div>
+
+      <div class="bottom-row">
+        <span id="statusLine" class="status">Check all items to prioritize</span>
+        <button type="button" id="promoteBtn" class="promote-btn" disabled>
+          Priority
+        </button>
+      </div>
+    </main>
+
+    <script defer src="../shared/bridge.js"></script>
+    <script defer src="./app.js"></script>
+  </body>
+</html>

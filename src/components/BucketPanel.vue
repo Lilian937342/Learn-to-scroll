@@ -104,6 +104,12 @@ function getIcon(direction: SwipeDirection) {
               <span class="font-mono text-[11px] tabular-nums">
                 #{{ String(entry.card.sequence).padStart(3, '0') }}
               </span>
+              <template v-if="entry.card.bridgeSummary">
+                <span aria-hidden="true">·</span>
+                <span class="truncate font-mono text-[11px] text-[#52524E]">
+                  {{ entry.card.bridgeSummary }}
+                </span>
+              </template>
             </div>
           </div>
 

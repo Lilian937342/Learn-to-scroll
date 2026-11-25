@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Focus Timer</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <div class="header-row">
+        <span class="caption">Interval timer</span>
+        <span id="hostNotice" class="host-notice" aria-live="polite">Local bundle</span>
+      </div>
+
+      <div class="clock-block">
+        <div id="clockDisplay" class="clock">02:00</div>
+        <div class="progress-track" aria-hidden="true">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="preset-row" role="group" aria-label="Timer duration">
+        <button type="button" class="preset-btn" data-seconds="30">30s</button>
+        <button type="button" class="preset-btn is-active" data-seconds="120">2m</button>
+        <button type="button" class="preset-btn" data-seconds="300">5m</button>
+      </div>
+
+      <div class="action-row">
+        <button type="button" id="toggleBtn" class="primary-btn">Start</button>
+        <button type="button" id="keepBtn" class="secondary-btn">Keep card</button>
+      </div>
+    </main>
+
+    <script defer src="../shared/bridge.js"></script>
+    <script defer src="./app.js"></script>
+  </body>
+</html>

@@ -158,6 +158,7 @@ onBeforeUnmount(() => {
             :buckets="deck.buckets"
             :total-sorted="deck.totalSorted.value"
             @sort="handleDeckCommit"
+            @update-bridge-summary="deck.updateCardBridgeSummary"
           />
         </div>
 

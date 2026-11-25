@@ -1,3 +1,4 @@
+import type { MiniAppDescriptor } from '@/services/miniAppResolver';
 import type { DeckCard } from '@/types/card';
 
 interface SeedTemplate {
@@ -9,6 +10,7 @@ interface SeedTemplate {
   imageUrl?: string;
   imageAlt?: string;
   accentTone: string;
+  miniApp?: MiniAppDescriptor;
 }
 
 const CARD_MEDIA = {
@@ -31,6 +33,48 @@ const CARD_MEDIA = {
 } as const;
 
 const SEED_TEMPLATES: SeedTemplate[] = [
+  {
+    title: 'Focus Timer',
+    summary: 'Local multi-file interval timer communicating live countdown state and sort requests.',
+    category: 'Mini-App',
+    source: 'HTML / CSS / JS',
+    readTime: 'Local',
+    accentTone: '#EAECEF',
+    miniApp: {
+      slug: 'focus-timer',
+      entryFile: 'index.html',
+      storage: 'bundled',
+      filesLabel: '3 files',
+    },
+  },
+  {
+    title: 'Palette Mixer',
+    summary: 'Local HSL color picker streaming selected hex swatches to the host app.',
+    category: 'Mini-App',
+    source: 'HTML / CSS / JS',
+    readTime: 'Local',
+    accentTone: '#E8ECEF',
+    miniApp: {
+      slug: 'color-mixer',
+      entryFile: 'index.html',
+      storage: 'bundled',
+      filesLabel: '3 files',
+    },
+  },
+  {
+    title: 'Triage Checklist',
+    summary: 'Local release readiness widget that unlocks a host priority sort action.',
+    category: 'Mini-App',
+    source: 'HTML / CSS / JS',
+    readTime: 'Local',
+    accentTone: '#E6EAF2',
+    miniApp: {
+      slug: 'quick-poll',
+      entryFile: 'index.html',
+      storage: 'bundled',
+      filesLabel: '3 files',
+    },
+  },
   {
     title: 'Daylight geometry in civic courtyards',
     summary: 'Notes on pairing exposed board-formed concrete with deep vertical glazing so shadows track the workday.',
@@ -159,6 +203,7 @@ export function generateCardBatch(startSequence: number, count: number): DeckCar
       imageUrl: template.imageUrl,
       imageAlt: template.imageAlt,
       accentTone: template.accentTone,
+      miniApp: template.miniApp ? { ...template.miniApp } : undefined,
     });
   }
 
