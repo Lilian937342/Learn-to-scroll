@@ -98,25 +98,6 @@ function handleResetClick() {
     <!-- Mini-App Card Mode -->
     <template v-if="card.miniApp">
       <!-- Dedicated top drag handle bar (always draggable in 4 directions) -->
-      <div class="pb-3">
-        <div class="flex items-center justify-between gap-3 text-xs text-[#63635E]">
-          <div class="flex min-w-0 items-center gap-1.5 truncate">
-            <GripHorizontal class="h-3.5 w-3.5 shrink-0 text-[#8A8A84]" aria-hidden="true" />
-            <span class="font-medium text-[#2A2A28]">{{ card.category }}</span>
-            <span aria-hidden="true">·</span>
-            <span class="truncate">{{ card.miniApp.filesLabel }}</span>
-          </div>
-          <span class="shrink-0 font-mono text-[11px] font-medium text-[#7A7A74] tabular-nums">
-            #{{ sequenceLabel }}
-          </span>
-        </div>
-
-        <h2
-          class="mt-1.5 truncate text-lg font-semibold leading-tight tracking-[-0.015em] text-[#141413]"
-        >
-          {{ card.title }}
-        </h2>
-      </div>
 
       <!-- Sandboxed multi-file local webapp iframe -->
       <MiniAppFrame
@@ -132,33 +113,6 @@ function handleResetClick() {
       />
 
       <!-- Bottom drag bar + live Host <-> Iframe bridge controls -->
-      <div class="mt-3 flex items-center justify-between gap-2 pt-1">
-        <span class="min-w-0 truncate font-mono text-[11px] text-[#52524E] tabular-nums">
-          {{ bridgeStatus }}
-        </span>
-
-        <div class="flex items-center gap-1 shrink-0" @pointerdown.stop>
-          <button
-            type="button"
-            class="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
-            title="Send ping message to iframe"
-            @click="handlePingClick"
-          >
-            <Radio class="h-3.5 w-3.5" />
-            <span>Ping</span>
-          </button>
-
-          <button
-            type="button"
-            class="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
-            title="Send reset command to iframe"
-            @click="handleResetClick"
-          >
-            <RotateCcw class="h-3.5 w-3.5" />
-            <span>Reset</span>
-          </button>
-        </div>
-      </div>
     </template>
 
     <!-- Standard Editorial / Photography Card Mode -->
