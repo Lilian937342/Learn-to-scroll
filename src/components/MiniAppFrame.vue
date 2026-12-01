@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useSettings } from '@/composables/useSettings';
+import { getSubjectByIdSync, submitSubjectReview } from '@/composables/useSubjects';
 import { triggerBridgeHaptic } from '@/services/capacitor';
+import { resolveDeckWebappUrl } from '@/services/deckStorage';
 import { createIframeBridge, type IframeToHostMessage } from '@/services/iframeBridge';
 import { resolveMiniAppEntryUrl, type MiniAppDescriptor } from '@/services/miniAppResolver';
 import type { DeckCard, SwipeDirection } from '@/types/card';
@@ -28,11 +30,22 @@ const loadError = ref<string | null>(null);
 const isConnected = ref(false);
 const pendingPingStartedAt = ref<number | null>(null);
 
+let revokeResolvedUrl: (() => void) | null = null;
+
+function releaseUrl() {
+  if (revokeResolvedUrl) {
+    revokeResolvedUrl();
+    revokeResolvedUrl = null;
+  }
+}
+
 const bridge = createIframeBridge({
   getInitPayload: () => ({
     cardId: props.card.id,
     sequence: props.card.sequence,
     title: props.card.title,
+    subjectId: props.card.subjectId,
+    subjectName: props.card.subjectName,
     directionLabels: {
       up: settings.directionLabels.up,
       right: settings.directionLabels.right,
@@ -60,16 +73,67 @@ const bridge = createIframeBridge({
           : 1;
       pendingPingStartedAt.value = null;
       emit('pong', elapsed);
+    } else if (message.type === 'app:request-context') {
+      const subject = props.card.subjectId ? getSubjectByIdSync(props.card.subjectId) : null;
+      bridge.send({
+        type: 'host:context',
+        requestId: message.requestId,
+        data: props.card.deckData ?? {},
+        state: subject?.state ?? {},
+        subject: subject ? { id: subject.id, name: subject.name } : null,
+      });
+    } else if (message.type === 'app:review') {
+      void handleReviewMessage(message.requestId, message.payload);
     }
   },
 });
 
+async function handleReviewMessage(requestId: string, payload: Record<string, unknown>) {
+  if (!props.card.subjectId) {
+    bridge.send({
+      type: 'host:review-ack',
+      requestId,
+      ok: false,
+      error: 'This card is not associated with an imported deck subject.',
+    });
+    return;
+  }
+
+  try {
+    const response = await submitSubjectReview(props.card.subjectId, payload);
+    bridge.send({
+      type: 'host:review-ack',
+      requestId,
+      ok: true,
+      result: response.result,
+      state: response.state,
+    });
+  } catch (error) {
+    bridge.send({
+      type: 'host:review-ack',
+      requestId,
+      ok: false,
+      error: error instanceof Error ? error.message : 'Algorithm review failed.',
+    });
+  }
+}
+
 async function resolveSource() {
   loadError.value = null;
+  releaseUrl();
+
   try {
-    resolvedUrl.value = await resolveMiniAppEntryUrl(props.miniApp);
-  } catch {
-    loadError.value = 'Unable to resolve local mini-app bundle.';
+    if (props.card.subjectId && props.card.deckSubfolder) {
+      const handle = await resolveDeckWebappUrl(props.card.subjectId, props.card.deckSubfolder);
+      resolvedUrl.value = handle.url;
+      revokeResolvedUrl = handle.revoke;
+    } else {
+      resolvedUrl.value = await resolveMiniAppEntryUrl(props.miniApp);
+    }
+  } catch (error) {
+    resolvedUrl.value = null;
+    loadError.value =
+      error instanceof Error ? error.message : 'Unable to resolve local mini-app bundle.';
   }
 }
 
@@ -104,7 +168,14 @@ watch(
 );
 
 watch(
-  () => [props.miniApp.slug, props.miniApp.entryFile, props.miniApp.storage],
+  () => [
+    props.card.id,
+    props.card.subjectId,
+    props.card.deckSubfolder,
+    props.miniApp.slug,
+    props.miniApp.entryFile,
+    props.miniApp.storage,
+  ],
   () => {
     void resolveSource();
   },
@@ -121,6 +192,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   bridge.destroy();
+  releaseUrl();
 });
 
 defineExpose({

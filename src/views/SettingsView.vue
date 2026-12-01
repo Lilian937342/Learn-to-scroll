@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw } from 'lucide-vue-next';
 import { useInfiniteDeck } from '@/composables/useInfiniteDeck';
 import { useSettings, type SwipeSensitivity } from '@/composables/useSettings';
+import { useSubjects } from '@/composables/useSubjects';
 import { getDatabaseStatus } from '@/db/client';
 import { getPlatformLabel, isNativeApp } from '@/services/capacitor';
 import { navigateBack } from '@/services/navigation';
@@ -11,6 +12,7 @@ import { DIRECTION_CONFIG, DIRECTIONS, type SwipeDirection } from '@/types/card'
 
 const router = useRouter();
 const deck = useInfiniteDeck();
+const subjectsState = useSubjects();
 const {
   settings,
   swipeThresholdPx,
@@ -302,6 +304,14 @@ onBeforeUnmount(() => {
                   : 'Drizzle · SQLite (Web)'
               }}
               · {{ deck.totalStoredCards.value }} rows
+            </span>
+          </div>
+
+          <div class="flex items-center justify-between gap-4 px-5 py-4 text-sm">
+            <span class="text-[#52524E]">Algorithm runtime</span>
+            <span class="font-mono text-xs text-[#141413] tabular-nums">
+              Web Worker · Drizzle .toSQL() RPC · {{ subjectsState.subjects.value.length }}
+              {{ subjectsState.subjects.value.length === 1 ? 'subject' : 'subjects' }}
             </span>
           </div>
 

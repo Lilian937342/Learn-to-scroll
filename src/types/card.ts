@@ -15,6 +15,10 @@ export interface DeckCard {
   accentTone: string;
   miniApp?: MiniAppDescriptor;
   bridgeSummary?: string;
+  subjectId?: string;
+  subjectName?: string;
+  deckSubfolder?: string;
+  deckData?: Record<string, unknown>;
 }
 
 export interface SortedEntry {

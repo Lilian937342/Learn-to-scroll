@@ -5,22 +5,62 @@ export interface HostInitPayload {
   sequence: number;
   title: string;
   directionLabels: Record<SwipeDirection, string>;
+  subjectId?: string;
+  subjectName?: string;
+}
+
+export interface HostContextResponse {
+  data: Record<string, unknown>;
+  state: Record<string, unknown>;
+  subject: { id: string; name: string } | null;
 }
 
 export type HostToIframeMessage =
   | { type: 'host:init'; payload: HostInitPayload }
   | { type: 'host:active'; active: boolean }
   | { type: 'host:ping'; nonce: string }
-  | { type: 'host:command'; command: 'reset' };
+  | { type: 'host:command'; command: 'reset' }
+  | {
+      type: 'host:context';
+      requestId: string;
+      data: Record<string, unknown>;
+      state: Record<string, unknown>;
+      subject: { id: string; name: string } | null;
+    }
+  | {
+      type: 'host:review-ack';
+      requestId: string;
+      ok: boolean;
+      result?: unknown;
+      state?: Record<string, unknown>;
+      error?: string;
+    };
 
 export type IframeToHostMessage =
   | { type: 'app:state'; summary: string; data?: Record<string, unknown> }
   | { type: 'app:haptic'; intensity: 'light' | 'medium' }
   | { type: 'app:pong'; nonce: string; timestamp: number }
-  | { type: 'card:request-sort'; direction: SwipeDirection };
+  | { type: 'card:request-sort'; direction: SwipeDirection }
+  | { type: 'app:request-context'; requestId: string }
+  | { type: 'app:review'; requestId: string; payload: Record<string, unknown> };
 
 function isSwipeDirection(value: unknown): value is SwipeDirection {
   return typeof value === 'string' && (DIRECTIONS as string[]).includes(value);
+}
+
+/**
+ * Strips Vue reactive Proxies (and non-serializable fields) into plain JSON-safe
+ * objects so structured cloning inside postMessage / MessagePort never throws DataCloneError.
+ */
+function toPlainClone<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  try {
+    return JSON.parse(JSON.stringify(value)) as T;
+  } catch {
+    return value;
+  }
 }
 
 function parseIframeMessage(raw: unknown): IframeToHostMessage | null {
@@ -50,6 +90,27 @@ function parseIframeMessage(raw: unknown): IframeToHostMessage | null {
       if (!isSwipeDirection(candidate.direction)) return null;
       return { type: 'card:request-sort', direction: candidate.direction };
     }
+    case 'app:request-context': {
+      if (typeof candidate.requestId !== 'string' || !candidate.requestId) return null;
+      return {
+        type: 'app:request-context',
+        requestId: candidate.requestId.slice(0, 64),
+      };
+    }
+    case 'app:review': {
+      if (typeof candidate.requestId !== 'string' || !candidate.requestId) return null;
+      const payload =
+        candidate.payload &&
+        typeof candidate.payload === 'object' &&
+        !Array.isArray(candidate.payload)
+          ? (candidate.payload as Record<string, unknown>)
+          : {};
+      return {
+        type: 'app:review',
+        requestId: candidate.requestId.slice(0, 64),
+        payload,
+      };
+    }
     default:
       return null;
   }
@@ -63,8 +124,7 @@ export interface IframeBridgeCallbacks {
 
 /**
  * Establishes a dedicated MessageChannel between the Vue host and a sandboxed local
- * mini-app iframe. All ongoing messages flow exclusively over the private MessagePort,
- * preventing cross-card or external window message spoofing.
+ * mini-app iframe. All ongoing messages flow exclusively over the private MessagePort.
  */
 export function createIframeBridge(callbacks: IframeBridgeCallbacks) {
   let iframeEl: HTMLIFrameElement | null = null;
@@ -94,11 +154,10 @@ export function createIframeBridge(callbacks: IframeBridgeCallbacks) {
 
     port.start();
 
-    // Transfer port2 exclusively to this specific iframe's contentWindow.
     iframeEl.contentWindow.postMessage(
       {
         type: 'quadsort:connect',
-        payload: callbacks.getInitPayload(),
+        payload: toPlainClone(callbacks.getInitPayload()),
       },
       '*',
       [channel.port2],
@@ -127,7 +186,7 @@ export function createIframeBridge(callbacks: IframeBridgeCallbacks) {
 
   function send(message: HostToIframeMessage): boolean {
     if (!port) return false;
-    port.postMessage(message);
+    port.postMessage(toPlainClone(message));
     return true;
   }
 

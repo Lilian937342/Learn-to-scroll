@@ -3,6 +3,7 @@ import App from './App.vue';
 import './index.css';
 import { hydrateDeckFromDb } from '@/composables/useInfiniteDeck';
 import { hydrateSettingsFromDb } from '@/composables/useSettings';
+import { hydrateSubjectsFromDb } from '@/composables/useSubjects';
 import { initDatabase } from '@/db/client';
 import { router } from '@/router';
 import { initNativeShell } from '@/services/capacitor';
@@ -14,7 +15,11 @@ async function bootstrap() {
 
   try {
     await initDatabase();
-    await Promise.all([hydrateSettingsFromDb(), hydrateDeckFromDb()]);
+    await Promise.all([
+      hydrateSettingsFromDb(),
+      hydrateDeckFromDb(),
+      hydrateSubjectsFromDb(),
+    ]);
   } catch {
     // Hydrate deck fallback so the UI still launches if SQLite fails.
     await hydrateDeckFromDb();

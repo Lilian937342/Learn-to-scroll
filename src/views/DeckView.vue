@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
-import { Layers, RotateCcw, Settings, X } from 'lucide-vue-next';
+import { FolderArchive, Layers, RotateCcw, Settings, X } from 'lucide-vue-next';
 import BucketPanel from '@/components/BucketPanel.vue';
 import CardStack from '@/components/CardStack.vue';
-import DirectionDock from '@/components/DirectionDock.vue';
 import { useInfiniteDeck } from '@/composables/useInfiniteDeck';
 import { useSettings } from '@/composables/useSettings';
+import { useSubjects } from '@/composables/useSubjects';
 import { registerBackInterceptor } from '@/services/navigation';
 import type { SwipeDirection } from '@/types/card';
 
 const deck = useInfiniteDeck();
 const { getDirectionMeta } = useSettings();
+const subjectsState = useSubjects();
 const cardStackRef = ref<{ triggerSwipe: (direction: SwipeDirection) => void } | null>(null);
 const mobileSheetOpen = ref(false);
 
@@ -131,6 +132,15 @@ onBeforeUnmount(() => {
           </button>
 
           <RouterLink
+            :to="{ name: 'decks' }"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:px-3 whitespace-nowrap shrink-0"
+            aria-label="Open decks"
+          >
+            <FolderArchive class="h-4 w-4 shrink-0" />
+            <span class="hidden sm:inline">Decks</span>
+          </RouterLink>
+
+          <RouterLink
             :to="{ name: 'settings' }"
             class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:px-3 whitespace-nowrap shrink-0"
             aria-label="Open settings"
@@ -151,15 +161,52 @@ onBeforeUnmount(() => {
         class="flex flex-col items-center justify-between px-4 py-4 pb-safe sm:px-8 sm:py-8"
         aria-label="Card sorting pile"
       >
-          <CardStack
-            ref="cardStackRef"
-            :cards="deck.visibleCards.value"
-            :buckets="deck.buckets"
-            :total-sorted="deck.totalSorted.value"
-            @sort="handleDeckCommit"
-            @update-bridge-summary="deck.updateCardBridgeSummary"
-          />
+        <CardStack
+          v-if="deck.visibleCards.value.length > 0"
+          ref="cardStackRef"
+          :cards="deck.visibleCards.value"
+          :buckets="deck.buckets"
+          :total-sorted="deck.totalSorted.value"
+          @sort="handleDeckCommit"
+          @update-bridge-summary="deck.updateCardBridgeSummary"
+        />
 
+        <div
+          v-else
+          class="my-auto flex max-w-sm flex-col items-center rounded-2xl border border-[#E5E5E0] bg-white px-6 py-10 text-center"
+        >
+          <FolderArchive class="h-6 w-6 text-[#63635E]" />
+          <h2 class="mt-3 font-display text-base font-semibold tracking-tight text-[#141413]">
+            {{
+              subjectsState.loadingSession.value
+                ? 'Building session queue…'
+                : 'No active cards in session'
+            }}
+          </h2>
+          <p class="mt-1.5 text-xs leading-relaxed text-[#63635E]">
+            {{
+              subjectsState.hasSubjects.value && !subjectsState.hasActiveSubjects.value
+                ? 'All imported subjects are currently excluded. Enable at least one subject in Decks.'
+                : 'Rebuild the session queue or manage your imported deck archives.'
+            }}
+          </p>
+          <div class="mt-5 flex items-center gap-2.5">
+            <RouterLink
+              :to="{ name: 'decks' }"
+              class="inline-flex min-h-[44px] items-center rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28]"
+            >
+              Open Decks
+            </RouterLink>
+            <button
+              v-if="subjectsState.hasActiveSubjects.value"
+              type="button"
+              class="inline-flex min-h-[44px] items-center rounded-xl border border-[#E2E2DC] bg-white px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F7F7F5] cursor-pointer"
+              @click="subjectsState.rebuildSessionQueue()"
+            >
+              Rebuild queue
+            </button>
+          </div>
+        </div>
       </section>
 
       <!-- Desktop Side Inspector -->

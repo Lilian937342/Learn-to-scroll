@@ -1,6 +1,22 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const INITIAL_MIGRATION_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS subjects (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    root_path TEXT NOT NULL,
+    db_path TEXT NOT NULL,
+    algorithm_path TEXT NOT NULL,
+    metadata_json TEXT NOT NULL,
+    state_json TEXT NOT NULL,
+    excluded INTEGER NOT NULL DEFAULT 0,
+    proportion REAL NOT NULL DEFAULT 1,
+    card_count INTEGER NOT NULL DEFAULT 0,
+    imported_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_subjects_excluded_imported ON subjects (excluded, imported_at);`,
   `CREATE TABLE IF NOT EXISTS cards (
     id TEXT PRIMARY KEY NOT NULL,
     sequence INTEGER NOT NULL,

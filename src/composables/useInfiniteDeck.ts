@@ -1,4 +1,9 @@
 import { computed, reactive, ref } from 'vue';
+import {
+  onSessionRebuilt,
+  rebuildSessionQueue,
+  useSubjects,
+} from '@/composables/useSubjects';
 import { generateCardBatch } from '@/data/cardGenerator';
 import {
   clearAllCards,
@@ -12,6 +17,7 @@ import {
   updateCardBridgeState,
 } from '@/db/repositories/cardRepository';
 import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
+import type { SessionSelectionResult } from '@/services/sessionSelector';
 import type { DeckCard, SortedEntry, SwipeDirection } from '@/types/card';
 
 const INITIAL_BATCH_SIZE = 16;
@@ -24,9 +30,11 @@ const STATE_KEY_BATCHES_LOADED = 'deck:batches_loaded';
 
 const nextSequence = ref(1);
 const batchesLoaded = ref(0);
-const queue = ref<DeckCard[]>([]);
+const fallbackQueue = ref<DeckCard[]>([]);
+const sessionQueue = ref<DeckCard[]>([]);
 const history = ref<SortedEntry[]>([]);
 const hydrated = ref(false);
+const sessionRunCounter = ref(0);
 
 const buckets = reactive<Record<SwipeDirection, SortedEntry[]>>({
   up: [],
@@ -38,18 +46,54 @@ const buckets = reactive<Record<SwipeDirection, SortedEntry[]>>({
 let writeQueue: Promise<void> = Promise.resolve();
 
 function enqueueDbWrite(task: () => Promise<void>) {
-  writeQueue = writeQueue
-    .then(task)
-    .catch(() => {
-      // Keep UI responsive even if local persistence fails in restricted webviews.
-    });
+  writeQueue = writeQueue.then(task).catch(() => {
+    // Keep UI responsive even if local persistence fails in restricted webviews.
+  });
 }
 
-function appendBatch(count: number, persist: boolean) {
+function deriveCardTitle(data: Record<string, unknown>, subjectName: string, subfolder: string): string {
+  const candidate = data.front ?? data.question ?? data.title ?? data.label;
+  if (typeof candidate === 'string' && candidate.trim()) {
+    return candidate.trim().slice(0, 72);
+  }
+  return `${subjectName} · ${subfolder}`;
+}
+
+function applySessionSelection(selection: SessionSelectionResult) {
+  sessionRunCounter.value += 1;
+  const runId = sessionRunCounter.value;
+
+  sessionQueue.value = selection.cards.map((item, idx) => ({
+    id: `session-${runId}-${item.subjectId}-${item.slotIndex}`,
+    sequence: idx + 1,
+    title: deriveCardTitle(item.data, item.subjectName, item.subfolder),
+    summary: `${item.subjectName} · ${item.subfolder}`,
+    category: item.subjectName,
+    source: item.subfolder,
+    readTime: 'Local',
+    accentTone: '#F2F2EE',
+    subjectId: item.subjectId,
+    subjectName: item.subjectName,
+    deckSubfolder: item.subfolder,
+    deckData: item.data,
+    miniApp: {
+      slug: item.subfolder,
+      entryFile: 'index.html',
+      storage: 'filesystem',
+      filesLabel: item.subjectName,
+    },
+  }));
+}
+
+onSessionRebuilt((result) => {
+  applySessionSelection(result);
+});
+
+function appendFallbackBatch(count: number, persist: boolean) {
   const batch = generateCardBatch(nextSequence.value, count);
   nextSequence.value += count;
   batchesLoaded.value += 1;
-  queue.value.push(...batch);
+  fallbackQueue.value.push(...batch);
 
   if (persist) {
     const seqSnapshot = nextSequence.value;
@@ -59,12 +103,6 @@ function appendBatch(count: number, persist: boolean) {
       await setAppStateValue(STATE_KEY_NEXT_SEQUENCE, seqSnapshot);
       await setAppStateValue(STATE_KEY_BATCHES_LOADED, batchesSnapshot);
     });
-  }
-}
-
-function ensureBuffer() {
-  if (queue.value.length < REFILL_THRESHOLD) {
-    appendBatch(REFILL_BATCH_SIZE, true);
   }
 }
 
@@ -85,7 +123,7 @@ export async function hydrateDeckFromDb(): Promise<void> {
     buckets.left = [];
 
     if (storedQueued.length > 0 || storedSorted.length > 0) {
-      queue.value = storedQueued;
+      fallbackQueue.value = storedQueued;
       history.value = storedSorted;
 
       for (const entry of storedSorted) {
@@ -100,20 +138,19 @@ export async function hydrateDeckFromDb(): Promise<void> {
       nextSequence.value = Math.max(storedNextSeq ?? 1, maxKnownSeq + 1);
       batchesLoaded.value = storedBatches ?? 1;
 
-      if (queue.value.length < REFILL_THRESHOLD) {
-        appendBatch(REFILL_BATCH_SIZE, true);
+      if (fallbackQueue.value.length < REFILL_THRESHOLD) {
+        appendFallbackBatch(REFILL_BATCH_SIZE, true);
       }
     } else {
-      queue.value = [];
+      fallbackQueue.value = [];
       history.value = [];
       nextSequence.value = 1;
       batchesLoaded.value = 0;
-      appendBatch(INITIAL_BATCH_SIZE, true);
+      appendFallbackBatch(INITIAL_BATCH_SIZE, true);
     }
   } catch {
-    // Fallback cleanly to in-memory seed if SQLite initialization fails.
-    if (queue.value.length === 0) {
-      appendBatch(INITIAL_BATCH_SIZE, false);
+    if (fallbackQueue.value.length === 0) {
+      appendFallbackBatch(INITIAL_BATCH_SIZE, false);
     }
   } finally {
     hydrated.value = true;
@@ -121,15 +158,23 @@ export async function hydrateDeckFromDb(): Promise<void> {
 }
 
 export function useInfiniteDeck() {
-  const visibleCards = computed(() => queue.value.slice(0, VISIBLE_DEPTH));
-  const topCard = computed<DeckCard | null>(() => queue.value[0] ?? null);
+  const { hasSubjects, hasActiveSubjects } = useSubjects();
+
+  const isSubjectSessionMode = computed(() => hasSubjects.value);
+  const activeQueue = computed(() =>
+    isSubjectSessionMode.value ? sessionQueue.value : fallbackQueue.value,
+  );
+
+  const visibleCards = computed(() => activeQueue.value.slice(0, VISIBLE_DEPTH));
+  const topCard = computed<DeckCard | null>(() => activeQueue.value[0] ?? null);
   const totalSorted = computed(() => history.value.length);
-  const totalStoredCards = computed(() => queue.value.length + history.value.length);
+  const totalStoredCards = computed(() => fallbackQueue.value.length + history.value.length);
   const canUndo = computed(() => history.value.length > 0);
   const lastAction = computed<SortedEntry | null>(() => history.value[0] ?? null);
 
   function sortTopCard(direction: SwipeDirection): SortedEntry | null {
-    const current = queue.value.shift();
+    const targetList = isSubjectSessionMode.value ? sessionQueue : fallbackQueue;
+    const current = targetList.value.shift();
     if (!current) return null;
 
     const sortedAt = Date.now();
@@ -142,13 +187,28 @@ export function useInfiniteDeck() {
     buckets[direction].unshift(entry);
     history.value.unshift(entry);
 
-    enqueueDbWrite(async () => {
-      await markCardSorted(current.id, direction, sortedAt, current.bridgeSummary);
-    });
+    if (isSubjectSessionMode.value) {
+      // Persist session card record into sorted log so Piles history survives reloads.
+      enqueueDbWrite(async () => {
+        await insertCards([current]);
+        await markCardSorted(current.id, direction, sortedAt, current.bridgeSummary);
+      });
 
-    ensureBuffer();
+      // Automatically replenish session queue from workers when empty.
+      if (sessionQueue.value.length === 0 && hasActiveSubjects.value) {
+        void rebuildSessionQueue();
+      }
+    } else {
+      enqueueDbWrite(async () => {
+        await markCardSorted(current.id, direction, sortedAt, current.bridgeSummary);
+      });
+
+      if (fallbackQueue.value.length < REFILL_THRESHOLD) {
+        appendFallbackBatch(REFILL_BATCH_SIZE, true);
+      }
+    }
+
     void triggerSortHaptic(direction);
-
     return entry;
   }
 
@@ -162,7 +222,11 @@ export function useInfiniteDeck() {
       bucketList.splice(index, 1);
     }
 
-    queue.value.unshift(last.card);
+    if (last.card.subjectId && isSubjectSessionMode.value) {
+      sessionQueue.value.unshift(last.card);
+    } else {
+      fallbackQueue.value.unshift(last.card);
+    }
 
     enqueueDbWrite(async () => {
       await restoreCardToQueue(last.card.id);
@@ -183,7 +247,11 @@ export function useInfiniteDeck() {
       history.value.splice(historyIndex, 1);
     }
 
-    queue.value.unshift(entry.card);
+    if (entry.card.subjectId && isSubjectSessionMode.value) {
+      sessionQueue.value.unshift(entry.card);
+    } else {
+      fallbackQueue.value.unshift(entry.card);
+    }
 
     enqueueDbWrite(async () => {
       await restoreCardToQueue(entry.card.id);
@@ -198,7 +266,9 @@ export function useInfiniteDeck() {
     summary: string,
     data?: Record<string, unknown>,
   ) {
-    const target = queue.value.find((item) => item.id === cardId);
+    const target =
+      sessionQueue.value.find((item) => item.id === cardId) ??
+      fallbackQueue.value.find((item) => item.id === cardId);
     if (target) {
       target.bridgeSummary = summary;
     }
@@ -209,19 +279,28 @@ export function useInfiniteDeck() {
   }
 
   function resetDeck() {
-    queue.value = [];
     history.value = [];
     buckets.up = [];
     buckets.right = [];
     buckets.down = [];
     buckets.left = [];
+
+    if (isSubjectSessionMode.value) {
+      void rebuildSessionQueue();
+      enqueueDbWrite(async () => {
+        await clearAllCards();
+      });
+      return;
+    }
+
+    fallbackQueue.value = [];
     nextSequence.value = 1;
     batchesLoaded.value = 0;
 
     const initialBatch = generateCardBatch(1, INITIAL_BATCH_SIZE);
     nextSequence.value = INITIAL_BATCH_SIZE + 1;
     batchesLoaded.value = 1;
-    queue.value.push(...initialBatch);
+    fallbackQueue.value.push(...initialBatch);
 
     enqueueDbWrite(async () => {
       await clearAllCards();
@@ -242,7 +321,8 @@ export function useInfiniteDeck() {
     canUndo,
     lastAction,
     hydrated,
-    queueLength: computed(() => queue.value.length),
+    isSubjectSessionMode,
+    queueLength: computed(() => activeQueue.value.length),
     sortTopCard,
     undoLastSort,
     restoreFromBucket,

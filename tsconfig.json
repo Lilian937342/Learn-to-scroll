@@ -18,11 +18,20 @@
     "paths": {
       "@/*": [
         "./src/*"
+      ],
+      "scroll-scheduler": [
+        "./packages/Scroll-Algo-Tester/src/index.ts",
+        "./.submodules/Scroll-Algo-Tester/src/index.ts"
       ]
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "capacitor.config.ts", "vite.config.ts"],
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "capacitor.config.ts",
+    "vite.config.ts"
+  ],
   "exclude": ["dist", "node_modules"]
 }

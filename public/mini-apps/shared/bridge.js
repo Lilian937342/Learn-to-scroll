@@ -4,6 +4,13 @@
   var initPayload = null;
   var pendingQueue = [];
   var listeners = [];
+  var pendingRequests = {};
+  var reqCounter = 0;
+
+  function nextReqId(prefix) {
+    reqCounter += 1;
+    return prefix + '-' + Date.now() + '-' + reqCounter;
+  }
 
   function dispatchToListeners(message) {
     for (var i = 0; i < listeners.length; i++) {
@@ -19,6 +26,17 @@
     if (!port) return;
     while (pendingQueue.length > 0) {
       port.postMessage(pendingQueue.shift());
+    }
+  }
+
+  function settlePending(requestId, ok, value, errorMsg) {
+    var entry = pendingRequests[requestId];
+    if (!entry) return;
+    delete pendingRequests[requestId];
+    if (ok) {
+      entry.resolve(value);
+    } else {
+      entry.reject(new Error(errorMsg || 'Host bridge request failed'));
     }
   }
 
@@ -47,6 +65,22 @@
           nonce: typeof data.nonce === 'string' ? data.nonce : '',
           timestamp: Date.now(),
         });
+      } else if (data.type === 'host:context' && typeof data.requestId === 'string') {
+        settlePending(data.requestId, true, {
+          data: data.data || {},
+          state: data.state || {},
+          subject: data.subject || null,
+        });
+      } else if (data.type === 'host:review-ack' && typeof data.requestId === 'string') {
+        settlePending(
+          data.requestId,
+          Boolean(data.ok),
+          {
+            result: data.result,
+            state: data.state || {},
+          },
+          data.error,
+        );
       }
 
       dispatchToListeners(data);
@@ -75,6 +109,15 @@
     }
   }
 
+  function sendWithResponse(type, extra) {
+    var requestId = nextReqId(type);
+    var message = Object.assign({ type: type, requestId: requestId }, extra || {});
+    return new Promise(function (resolve, reject) {
+      pendingRequests[requestId] = { resolve: resolve, reject: reject };
+      send(message);
+    });
+  }
+
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent) return;
     var data = event.data;
@@ -85,7 +128,6 @@
     }
   });
 
-  // Notify parent that this local webapp is ready to receive its dedicated MessagePort.
   if (window.parent && window.parent !== window) {
     window.parent.postMessage({ type: 'quadsort:ready' }, '*');
   }
@@ -101,6 +143,14 @@
         var idx = listeners.indexOf(handler);
         if (idx !== -1) listeners.splice(idx, 1);
       };
+    },
+    requestContext: function () {
+      return sendWithResponse('app:request-context');
+    },
+    review: function (payload) {
+      return sendWithResponse('app:review', {
+        payload: payload && typeof payload === 'object' ? payload : {},
+      });
     },
     reportState: function (summary, data) {
       send({
