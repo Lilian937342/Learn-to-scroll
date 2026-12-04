@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
+import {onBeforeUnmount, onMounted, ref} from 'vue';
 import { RouterView, useRouter } from 'vue-router';
-
+import {initSample} from "@/services/sandbox.ts";
+import {useGlobalState} from "@/composables/useGlobalState.ts";
+import * as clearCache from "capacitor-clear-cache";
 const router = useRouter();
 const transitionName = ref<'nav-forward' | 'nav-back'>('nav-forward');
 
@@ -11,6 +13,17 @@ const unregisterGuard = router.beforeResolve((to, from) => {
   transitionName.value = toDepth >= fromDepth ? 'nav-forward' : 'nav-back';
 });
 
+const algoState = useGlobalState()
+onMounted(()=> {
+  initSample().then(()=> {
+    void algoState.initSubjects().catch((error) => {
+      console.error('Failed to initialize subjects', error);
+    })
+  })
+  clearCache.ClearCache.clear().then(()=> {
+    console.log("CLEARED")
+  })
+})
 onBeforeUnmount(() => {
   unregisterGuard();
 });

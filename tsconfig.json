@@ -5,6 +5,7 @@
     "useDefineForClassFields": true,
     "module": "ESNext",
     "types": ["vite/client"],
+
     "lib": [
       "ES2022",
       "DOM",
@@ -23,6 +24,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "capacitor.config.ts", "vite.config.ts"],
+  "include": ["src/**/*.vue","src/**/*.ts", "src/**/*.d.ts", "capacitor.config.ts", "vite.config.ts"],
   "exclude": ["dist", "node_modules"]
 }
