@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    url: "http://192.168.0.45:3001",
+    url: "http://10.25.95.55:3004/",
     cleartext: true
   },
   ios: {
@@ -14,7 +14,8 @@ const config: CapacitorConfig = {
     scrollEnabled: false,
   },
   android: {
-    allowMixedContent: false,
+    allowMixedContent: true,
+    zoomEnabled: false,
   },
   plugins: {
     StatusBar: {

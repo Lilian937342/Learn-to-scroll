@@ -213,6 +213,7 @@ export async function executeProxyQuery(
   sqlText: string,
   params: unknown[],
   method: ProxyMethod,
+  rowMode: 'array' | 'object' = 'array',
 ): Promise<{ rows: unknown[] }> {
   await openSqliteAdapter();
   const boundParams = normalizeSqlParams(params);
@@ -224,7 +225,26 @@ export async function executeProxyQuery(
     }
 
     const result = await nativeDb.query(sqlText, boundParams);
-    const rowsAsArrays = (result.values ?? []).map((row) => Object.values(row));
+    const values = result.values ?? [];
+
+    if (rowMode === 'object') {
+      const columns = (result as unknown as { columns?: string[] }).columns ?? [];
+      const rowsAsObjects = values.map((row) => {
+        if (Array.isArray(row)) {
+          return Object.fromEntries(columns.map((column, index) => [column, row[index]]));
+        }
+        return row;
+      }) as unknown[];
+
+      if (method === 'get') {
+        return { rows: rowsAsObjects[0] as unknown[] };
+      }
+      return { rows: rowsAsObjects };
+    }
+
+    const rowsAsArrays = values.map((row) =>
+      Array.isArray(row) ? row : Object.values(row),
+    );
 
     if (method === 'get') {
       return { rows: rowsAsArrays[0] as unknown[] };
@@ -242,6 +262,17 @@ export async function executeProxyQuery(
     const stmt = webDb.prepare(sqlText);
     try {
       stmt.bind(boundParams);
+      if (rowMode === 'object') {
+        const rowsAsObjects: Record<string, unknown>[] = [];
+        while (stmt.step()) {
+          rowsAsObjects.push(stmt.getAsObject() as Record<string, unknown>);
+        }
+        if (method === 'get') {
+          return { rows: (rowsAsObjects[0] ?? []) as unknown[] };
+        }
+        return { rows: rowsAsObjects };
+      }
+
       const rowsAsArrays: unknown[][] = [];
       while (stmt.step()) {
         rowsAsArrays.push(stmt.get());

@@ -2,12 +2,13 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import DeckView from '@/views/DeckView.vue';
 import DecksView from '@/views/DecksView.vue';
 import SettingsView from '@/views/SettingsView.vue';
+import TestView from "@/views/TestView.vue";
 
 const routes: RouteRecordRaw[] = [
   {
     path: '/',
     name: 'deck',
-    component: DeckView,
+    component: TestView,
     meta: {
       title: 'Quadsort',
       depth: 0,

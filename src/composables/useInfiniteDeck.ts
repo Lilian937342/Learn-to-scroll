@@ -5,17 +5,7 @@ import {
   useSubjects,
 } from '@/composables/useSubjects';
 import { generateCardBatch } from '@/data/cardGenerator';
-import {
-  clearAllCards,
-  getAppStateValue,
-  insertCards,
-  loadQueuedCards,
-  loadSortedEntries,
-  markCardSorted,
-  restoreCardToQueue,
-  setAppStateValue,
-  updateCardBridgeState,
-} from '@/db/repositories/cardRepository';
+
 import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
 import type { SessionSelectionResult } from '@/services/sessionSelector';
 import type { DeckCard, SortedEntry, SwipeDirection } from '@/types/card';
