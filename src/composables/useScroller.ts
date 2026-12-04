@@ -80,7 +80,7 @@ export const messageHandler = (e: MessageEvent<any>) => {
         }
     }
 }
-export function useGlobalState() {
+export function useScroller() {
 
     async function initSubjects() {
         const subjects = await db.query.subjects.findMany({

@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import {Card} from "@/services/workerBridge.ts";
 import {onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {CardBridge, useGlobalState} from "@/composables/useGlobalState.ts";
+import {CardBridge, useScroller} from "@/composables/useScroller.ts";
 import {generateBlob} from "@/services/iframeLoader.ts";
 import {Directory} from "@capacitor/filesystem";
 
 const props = defineProps<{
   card: CardBridge;
 }>();
-const {queue} = useGlobalState();
+const {queue} = useScroller();
 const iframeUrl = ref<string | null>(null);
 onMounted(async ()=> {
   console.log("Loading iframe for", props.card)

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {useGlobalState} from "@/composables/useGlobalState.ts";
+import {useScroller} from "@/composables/useScroller.ts";
 import {ref, watch} from "vue";
 import Card from "@/components/Card.vue";
 
-const {iframeUrl, algorithm, ready, updateQueue, queue} = useGlobalState()
+const {iframeUrl, algorithm, ready, updateQueue, queue} = useScroller()
 
 watch(ready, async () => {
   if (ready && algorithm.value) {

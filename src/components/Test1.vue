@@ -1,7 +1,7 @@
 <script setup lang="ts">
-  import {useGlobalState} from "@/composables/useGlobalState.ts";
+  import {useScroller} from "@/composables/useScroller.ts";
 
-  const {state, increment} = useGlobalState()
+  const {state, increment} = useScroller()
 </script>
 
 <template>

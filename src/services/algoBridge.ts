@@ -1,5 +1,5 @@
 import {LocalDatabase} from "@/services/localDatabase.ts";
-import {CardBridge, messageHandler} from "@/composables/useGlobalState.ts";
+import {CardBridge, messageHandler} from "@/composables/useScroller.ts";
 import {requestHandler} from "@/composables/useWorkerRequests.ts";
 
 export type WorkerRequests<T> = {

@@ -2,7 +2,7 @@
 import {onBeforeUnmount, onMounted, ref} from 'vue';
 import { RouterView, useRouter } from 'vue-router';
 import {initSample} from "@/services/sandbox.ts";
-import {useGlobalState} from "@/composables/useGlobalState.ts";
+import {useScroller} from "@/composables/useScroller.ts";
 import * as clearCache from "capacitor-clear-cache";
 const router = useRouter();
 const transitionName = ref<'nav-forward' | 'nav-back'>('nav-forward');
@@ -13,7 +13,7 @@ const unregisterGuard = router.beforeResolve((to, from) => {
   transitionName.value = toDepth >= fromDepth ? 'nav-forward' : 'nav-back';
 });
 
-const algoState = useGlobalState()
+const algoState = useScroller()
 onMounted(()=> {
   initSample().then(()=> {
     void algoState.initSubjects().catch((error) => {
