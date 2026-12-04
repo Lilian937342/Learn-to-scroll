@@ -1,144 +1,673 @@
-import {ref} from "vue";
-import {db} from "@/db/client.ts";
-import {Directory, Filesystem} from "@capacitor/filesystem";
-import {Card, AlgorithmBridge, WorkerRequests} from "@/services/workerBridge.ts";
-import {LocalDatabase} from "@/services/localDatabase.ts";
-import {Capacitor} from "@capacitor/core";
-import {generateBlob} from "@/services/iframeLoader.ts";
-import {ScrollerAlgorithm, SubjectAlgo} from "@/services/ScrollAlgo.ts";
-import {requestHandler} from "@/composables/useWorkerRequests.ts";
+import { computed, markRaw, ref, shallowReactive, shallowRef } from 'vue';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { listActiveSubjectsWithSessions, type SubjectWithSessions } from '@/db/repositories/subjects';
+import { AlgorithmBridge, type Card } from '@/services/algoBridge';
+import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
+import { LocalDatabase } from '@/services/localDatabase';
+import { requestHandler, toPlainClone } from '@/services/requestHandler';
+import { ScrollerAlgorithm, type SubjectAlgo } from '@/services/ScrollAlgo';
+import { DIRECTIONS, type SwipeDirection } from '@/types/card';
+
+export interface ScrollerSortedEntry {
+  cardBridge: CardBridge;
+  direction: SwipeDirection;
+  sortedAt: number;
+  title: string;
+  subjectName: string;
+  sequence: number;
+  summary?: string;
+}
+
+interface ValidatedMessage {
+  action: string;
+  payload: Record<string, unknown>;
+  requestId?: string;
+  error?: unknown;
+  bridge?: string;
+  card?: string;
+}
+
+function generateCardBridgeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `card-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `card-${Math.random().toString(36).slice(2, 8)}-${Date.now().toString(36)}`;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSwipeDirection(value: unknown): value is SwipeDirection {
+  return typeof value === 'string' && (DIRECTIONS as string[]).includes(value);
+}
+
+function normalizeRootDir(root: string): string {
+  return root.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+}
+
+function parseJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw);
+    return isPlainRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function deriveCardTitle(card: Card, subjectName: string): string {
+  const candidate =
+    card.title ??
+    card.data.front ??
+    card.data.question ??
+    card.data.title ??
+    card.data.label;
+
+  if (typeof candidate === 'string' && candidate.trim()) {
+    return candidate.trim().slice(0, 72);
+  }
+  const folder = card.versoPath.split('/').filter(Boolean).pop() ?? 'Card';
+  return `${subjectName} · ${folder}`;
+}
 
 export class CardBridge {
-    card: Card
-    bridge: AlgorithmBridge
-    frame: HTMLIFrameElement | null = null
-    id: string
+  readonly id: string;
+  readonly card: Card;
+  readonly bridge: AlgorithmBridge;
+  readonly subjectId: string;
+  readonly subjectName: string;
+  readonly sequence: number;
 
-    constructor(card: Card, bridge: AlgorithmBridge) {
-        this.card = card
-        this.bridge = bridge
-        this.id = Math.random().toLocaleString().substring(2, 7)
-    }
+  frame: HTMLIFrameElement | null = null;
+  summary: string | null = null;
 
-    async review(dir: string) {
-        await this.bridge.reviewCard(this.card, dir)
-    }
+  private readonly onRequestSwipe?: (direction: SwipeDirection, cardBridge: CardBridge) => void;
 
-    async handleMessage(action: string, payload: Object) {
+  constructor(
+    card: Card,
+    bridge: AlgorithmBridge,
+    options: {
+      sequence?: number;
+      onRequestSwipe?: (direction: SwipeDirection, cardBridge: CardBridge) => void;
+    } = {},
+  ) {
+    this.card = card;
+    this.bridge = bridge;
+    this.subjectId = bridge.subjectId;
+    this.subjectName = bridge.subjectName;
+    this.sequence = options.sequence ?? 1;
+    this.onRequestSwipe = options.onRequestSwipe;
+    this.id = card.id ? `${bridge.subjectId}-${card.id}-${generateCardBridgeId().slice(-4)}` : generateCardBridgeId();
+  }
 
-    }
+  get title(): string {
+    return deriveCardTitle(this.card, this.subjectName);
+  }
 
-    attachIframe(iframe: HTMLIFrameElement) {
-        this.frame = iframe
-        iframe.contentWindow?.postMessage({
-            action: "state",
-            payload: {
-                cardId: this.id
-            }
-        })
-    }
-}
+  async review(dir: string): Promise<unknown> {
+    return this.bridge.reviewCard(this.card, dir);
+  }
 
-const queue = ref<CardBridge[]>([])
-const cards = ref<CardBridge[]>([])
-const algorithm = ref<ScrollerAlgorithm | null>(null)
-const workers = ref<Record<string, AlgorithmBridge>>({})
-const iframeUrl = ref<string | null>(null)
-const ready = ref<boolean>(false)
+  private replyToIframe(requestId: string | undefined, payload: unknown, error?: string): void {
+    if (!requestId || !this.frame?.contentWindow) return;
+    this.frame.contentWindow.postMessage(
+      toPlainClone({
+        requestId,
+        action: 'response',
+        ...(error ? { error } : { payload }),
+      }),
+      '*',
+    );
+  }
 
+  async handleMessage(
+    action: string,
+    payload: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<void> {
+    switch (action) {
+      case 'state':
+      case 'getState':
+      case 'requestContext': {
+        this.replyToIframe(requestId, {
+          cardId: this.id,
+          subjectId: this.subjectId,
+          subjectName: this.subjectName,
+          data: this.card.data,
+          state: this.card.state,
+        });
+        return;
+      }
 
-const validateMessage = (msg: any) => {
-    if (typeof msg !== "object") return null;
-    let m = msg as Object
-    if (!(m.hasOwnProperty("action") && m.hasOwnProperty("payload"))) return null
-    return {...m} as { action: string, payload: Object } & Object
-}
+      case 'updateState':
+      case 'endState': {
+        const nextEndState = isPlainRecord(payload.endState) ? payload.endState : payload;
+        this.card.endState = { ...(this.card.endState ?? {}), ...nextEndState };
+        if (typeof payload.summary === 'string' && payload.summary.trim()) {
+          this.summary = payload.summary.trim().slice(0, 80);
+        }
+        this.replyToIframe(requestId, { ok: true });
+        return;
+      }
 
-export const messageHandler = (e: MessageEvent<any>) => {
-    const msg = validateMessage(e.data)
-    console.log("Main receiver", e)
-    if (!msg) return
-    const {action, payload} = msg
-    if (action === "response" && msg.hasOwnProperty("requestId")) {
-        console.log("errer", msg["error"])
-        if (msg["error"]) {
-            requestHandler.handle(msg["requestId"], msg["error"], true)
+      case 'review': {
+        if (isPlainRecord(payload.endState)) {
+          this.card.endState = { ...(this.card.endState ?? {}), ...payload.endState };
+        }
+        const dir =
+          typeof payload.dir === 'string'
+            ? payload.dir
+            : typeof payload.direction === 'string'
+              ? payload.direction
+              : typeof payload.rating === 'string'
+                ? payload.rating
+                : 'right';
+
+        try {
+          const result = await this.review(dir);
+          this.replyToIframe(requestId, { ok: true, result });
+          if (payload.autoSwipe === true && isSwipeDirection(dir)) {
+            this.onRequestSwipe?.(dir, this);
+          }
+        } catch (err) {
+          this.replyToIframe(
+            requestId,
+            null,
+            err instanceof Error ? err.message : 'Card review failed',
+          );
+        }
+        return;
+      }
+
+      case 'sort':
+      case 'swipe':
+      case 'card:request-sort': {
+        const dir = payload.direction ?? payload.dir;
+        if (isSwipeDirection(dir)) {
+          this.onRequestSwipe?.(dir, this);
+          this.replyToIframe(requestId, { ok: true });
         } else {
-            requestHandler.handle(msg["requestId"], payload, false)
+          this.replyToIframe(requestId, null, 'Invalid swipe direction');
+        }
+        return;
+      }
+
+      default:
+        if (requestId) {
+          this.replyToIframe(requestId, null, `Unsupported card action "${action}"`);
         }
     }
-    if (msg.hasOwnProperty("bridge")) {
-        const {bridge} = msg
-        const targetBridge = workers.value[bridge]
-        if (!targetBridge) return
-        targetBridge.handleMessage(action, payload)
-    } else if (msg.hasOwnProperty("card")) {
-        const {card,} = msg
-        const targetCard = cards.value.find(c => c.id === card)
-        if (targetCard) {
-            targetCard.handleMessage(action, payload)
-        }
-    }
+  }
+
+  attachIframe(iframe: HTMLIFrameElement): void {
+    this.frame = iframe;
+    iframe.contentWindow?.postMessage(
+      toPlainClone({
+        action: 'state',
+        payload: {
+          cardId: this.id,
+          subjectId: this.subjectId,
+          subjectName: this.subjectName,
+          data: this.card.data,
+          state: this.card.state,
+        },
+      }),
+      '*',
+    );
+  }
+
+  detachIframe(): void {
+    this.frame = null;
+  }
 }
+
+const VISIBLE_DEPTH = 4;
+
+const queue = shallowRef<CardBridge[]>([]);
+const algorithm = shallowRef<ScrollerAlgorithm | null>(null);
+const workers = shallowRef<Record<string, AlgorithmBridge>>({});
+const ready = ref<boolean>(false);
+const loading = ref<boolean>(false);
+const error = ref<string | null>(null);
+const history = shallowRef<ScrollerSortedEntry[]>([]);
+const buckets = shallowReactive<Record<SwipeDirection, ScrollerSortedEntry[]>>({
+  up: [],
+  right: [],
+  down: [],
+  left: [],
+});
+
+const activeCardsById = new Map<string, CardBridge>();
+const swipeListeners = new Set<(direction: SwipeDirection, cardBridge: CardBridge) => void>();
+
+let cardSequenceCounter = 0;
+let windowListenerBound = false;
+let initInFlight: Promise<void> | null = null;
+let queueInFlight: Promise<void> | null = null;
+
+function validateMessage(raw: unknown): ValidatedMessage | null {
+  if (!isPlainRecord(raw)) return null;
+
+  const action =
+    typeof raw.action === 'string'
+      ? raw.action
+      : typeof raw.event === 'string'
+        ? raw.event
+        : null;
+  if (!action) return null;
+
+  const payload = isPlainRecord(raw.payload) ? raw.payload : {};
+  const requestId = typeof raw.requestId === 'string' ? raw.requestId : undefined;
+  const bridge = typeof raw.bridge === 'string' ? raw.bridge : undefined;
+  const card = typeof raw.card === 'string' ? raw.card : undefined;
+
+  return {
+    action,
+    payload,
+    requestId,
+    error: 'error' in raw ? raw.error : undefined,
+    bridge,
+    card,
+  };
+}
+
+function findBridgeByKey(key: string): AlgorithmBridge | null {
+  if (workers.value[key]) return workers.value[key];
+  for (const bridge of Object.values(workers.value)) {
+    if (bridge.id === key || bridge.subjectId === key) {
+      return bridge;
+    }
+  }
+  return null;
+}
+
+export const messageHandler = (event: MessageEvent<unknown>): void => {
+  const msg = validateMessage(event.data);
+  if (!msg) return;
+
+  if (msg.action === 'response' && msg.requestId) {
+    if (msg.error !== undefined && msg.error !== null && msg.error !== false) {
+      requestHandler.handle(msg.requestId, msg.error, true);
+    } else {
+      requestHandler.handle(msg.requestId, msg.payload, false);
+    }
+    return;
+  }
+
+  if (msg.bridge) {
+    const targetBridge = findBridgeByKey(msg.bridge);
+    if (!targetBridge) return;
+    void targetBridge.handleMessage(msg.action, msg.payload, msg.requestId);
+    return;
+  }
+
+  if (msg.card) {
+    const targetCard =
+      activeCardsById.get(msg.card) ?? queue.value.find((c) => c.id === msg.card);
+    if (!targetCard) return;
+
+    // Verify that window messages claiming to come from a card actually originate from its iframe
+    if (targetCard.frame && event.source && event.source !== targetCard.frame.contentWindow) {
+      return;
+    }
+
+    void targetCard.handleMessage(msg.action, msg.payload, msg.requestId);
+  }
+};
+
+function ensureWindowMessageListener(): void {
+  if (windowListenerBound || typeof window === 'undefined') return;
+  window.addEventListener('message', messageHandler);
+  windowListenerBound = true;
+}
+
+function notifyCardSwipeRequest(direction: SwipeDirection, cardBridge: CardBridge): void {
+  for (const listener of swipeListeners) {
+    listener(direction, cardBridge);
+  }
+}
+
+async function readWorkerBlob(rootDir: string): Promise<Blob | null> {
+  let listing;
+  try {
+    listing = await Filesystem.readdir({
+      directory: Directory.Data,
+      path: rootDir,
+    });
+  } catch {
+    return null;
+  }
+
+  const algorithmFile = listing.files.find((f) => f.name === 'algorithm.js');
+  if (!algorithmFile) return null;
+
+  const content = await Filesystem.readFile({
+    directory: Directory.Data,
+    path: `${rootDir}/algorithm.js`,
+    encoding: Encoding.UTF8,
+  });
+
+  const source = content.data instanceof Blob ? await content.data.text() : content.data;
+  return new Blob([source], { type: 'text/javascript' });
+}
+
+async function openSubjectLocalDatabase(rootDir: string): Promise<LocalDatabase | null> {
+  let listing;
+  try {
+    listing = await Filesystem.readdir({
+      directory: Directory.Data,
+      path: rootDir,
+    });
+  } catch {
+    return null;
+  }
+
+  const dbFile =
+    listing.files.find((f) => f.name === 'database.sqlite') ??
+    listing.files.find((f) => f.name === 'database.db') ??
+    listing.files.find((f) => /\.(sqlite|sqlite3|db)$/i.test(f.name));
+
+  if (!dbFile) return null;
+
+  const localDb = new LocalDatabase({
+    directory: Directory.Data,
+    path: `${rootDir}/${dbFile.name}`,
+  });
+  await localDb.load();
+  return localDb;
+}
+
+async function initializeSubjectRuntime(
+  subject: SubjectWithSessions,
+): Promise<{ subjectAlgo: SubjectAlgo; bridge: AlgorithmBridge } | null> {
+  const rootDir = normalizeRootDir(subject.root);
+  if (!rootDir) return null;
+
+  const [workerBlob, localDb] = await Promise.all([
+    readWorkerBlob(rootDir),
+    openSubjectLocalDatabase(rootDir),
+  ]);
+
+  if (!workerBlob) {
+    console.warn(`[useScroller] Skipping subject "${subject.id}": missing algorithm.js`);
+    await localDb?.close();
+    return null;
+  }
+
+  const bridge = new AlgorithmBridge(workerBlob, localDb, {
+    rootPath: rootDir,
+    subjectId: subject.id,
+    subjectName: subject.name?.trim() || subject.id,
+    initialState: parseJsonObject(subject.stateJson),
+    onMessageEvent: messageHandler,
+    onWorkerError: (err) => {
+      error.value = `Algorithm worker error (${subject.name || subject.id}): ${err.message}`;
+    },
+  });
+
+  const subjectAlgo: SubjectAlgo = {
+    ...subject,
+    root: rootDir,
+    totalTime: subject.sessions.reduce((acc, s) => acc + s.durationMs, 0),
+    totalSession: subject.sessions.length,
+    currentDebt: 0,
+    bridge,
+  };
+
+  return { subjectAlgo, bridge };
+}
+
+function disposeAllWorkers(): void {
+  for (const bridge of Object.values(workers.value)) {
+    bridge.dispose();
+  }
+  workers.value = {};
+  activeCardsById.clear();
+  queue.value = [];
+}
+
+export function onCardRequestedSwipe(
+  listener: (direction: SwipeDirection, cardBridge: CardBridge) => void,
+): () => void {
+  swipeListeners.add(listener);
+  return () => {
+    swipeListeners.delete(listener);
+  };
+}
+
 export function useScroller() {
+  const visibleCards = computed(() => queue.value.slice(0, VISIBLE_DEPTH));
+  const topCard = computed<CardBridge | null>(() => queue.value[0] ?? null);
+  const currentSubject = computed<SubjectAlgo | null>(
+    () => algorithm.value?.currentSubject ?? null,
+  );
+  const totalSorted = computed(() => history.value.length);
+  const canUndo = computed(() => history.value.length > 0);
+  const lastAction = computed<ScrollerSortedEntry | null>(() => history.value[0] ?? null);
+  const queueLength = computed(() => queue.value.length);
 
-    async function initSubjects() {
-        const subjects = await db.query.subjects.findMany({
-            where: {excluded: 0},
-            with: {sessions: true}
-        })
-        const algoCandidates: SubjectAlgo[] = []
-        for (const subject of subjects) {
-            // Find files at root
+  async function initSubjects(): Promise<void> {
+    if (initInFlight) return initInFlight;
 
-            const files = await Filesystem.readdir({
-                directory: Directory.Data,
-                path: subject.root
-            })
-            const algorithmFile = files.files.find(f => f.name === "algorithm.js")
-            if (!algorithmFile) continue
-            console.log(files, subject.root)
-            const algorithmContent = await Filesystem.readFile({
-                directory: Directory.Data,
-                path: subject.root + "algorithm.js",
-            })
+    initInFlight = (async () => {
+      loading.value = true;
+      error.value = null;
+      ready.value = false;
 
-            let blob = new Blob([algorithmContent.data])
-            const worker = new Worker(URL.createObjectURL(blob))
+      try {
+        ensureWindowMessageListener();
+        disposeAllWorkers();
 
-            const db = new LocalDatabase({directory: Directory.Data, path: subject.root + "database.sqlite"})
-            await db.load()
-            const bridge = new AlgorithmBridge(worker, db)
-            bridge.rootPath = subject.root
-            workers.value[subject.id] = bridge
-            algoCandidates.push({
-                ...subject,
-                totalTime: subject.sessions.reduce((acc, s) => acc + s.durationMs, 0),
-                totalSession: subject.sessions.length,
-                currentDebt: 0,
-                bridge
-            })
+        const subjects = await listActiveSubjectsWithSessions();
+        const results = await Promise.allSettled(
+          subjects.map((subject) => initializeSubjectRuntime(subject)),
+        );
+
+        const algoCandidates: SubjectAlgo[] = [];
+        const nextWorkers: Record<string, AlgorithmBridge> = {};
+
+        for (let i = 0; i < results.length; i += 1) {
+          const outcome = results[i];
+          if (outcome.status === 'rejected') {
+            console.error(
+              `[useScroller] Failed to initialize subject "${subjects[i]?.id}":`,
+              outcome.reason,
+            );
+            continue;
+          }
+          if (!outcome.value) continue;
+
+          const { subjectAlgo, bridge } = outcome.value;
+          nextWorkers[subjectAlgo.id] = bridge;
+          algoCandidates.push(subjectAlgo);
         }
 
-        window.addEventListener("message", messageHandler)
-        algorithm.value = new ScrollerAlgorithm(algoCandidates)
-        ready.value = true
+        workers.value = nextWorkers;
+        algorithm.value = new ScrollerAlgorithm(algoCandidates);
+        ready.value = true;
+      } catch (err) {
+        error.value =
+          err instanceof Error ? err.message : 'Failed to initialize deck subjects.';
+        throw err;
+      } finally {
+        loading.value = false;
+        initInFlight = null;
+      }
+    })();
+
+    return initInFlight;
+  }
+
+  async function updateQueue(): Promise<CardBridge[]> {
+    if (queueInFlight) {
+      await queueInFlight;
+      return queue.value;
     }
 
-    async function updateQueue() {
-        if (!algorithm.value || !algorithm.value.currentSubject) return
-        const currentQueue = await algorithm.value.currentSubject.bridge?.getQueue()
-        if (currentQueue) {
-            queue.value = currentQueue
-        }
+    const currentBridge = algorithm.value?.currentSubject?.bridge;
+    if (!currentBridge) {
+      queue.value = [];
+      return [];
     }
 
-    return {
-        queue,
-        initSubjects,
-        iframeUrl,
-        algorithm,
-        ready,
-        updateQueue
+    queueInFlight = (async () => {
+      loading.value = true;
+      error.value = null;
+      try {
+        const rawCards = await currentBridge.getQueue();
+        activeCardsById.clear();
+
+        const nextQueue = rawCards.map((card) => {
+          cardSequenceCounter += 1;
+          const cardBridge = markRaw(
+            new CardBridge(card, currentBridge, {
+              sequence: cardSequenceCounter,
+              onRequestSwipe: notifyCardSwipeRequest,
+            }),
+          );
+          activeCardsById.set(cardBridge.id, cardBridge);
+          return cardBridge;
+        });
+
+        queue.value = nextQueue;
+      } catch (err) {
+        error.value =
+          err instanceof Error ? err.message : 'Failed to fetch card queue from worker.';
+        throw err;
+      } finally {
+        loading.value = false;
+        queueInFlight = null;
+      }
+    })();
+
+    await queueInFlight;
+    return queue.value;
+  }
+
+  async function startSessionAndLoadQueue(forceNext = false): Promise<void> {
+    if (!algorithm.value) return;
+    if (forceNext && algorithm.value.currentSession) {
+      algorithm.value.endSession();
     }
+    const selected = await algorithm.value.startSession(forceNext);
+    if (!selected) {
+      queue.value = [];
+      return;
+    }
+    await updateQueue();
+  }
+
+  async function swipeTopCard(direction: SwipeDirection): Promise<ScrollerSortedEntry | null> {
+    const current = queue.value[0];
+    if (!current) return null;
+
+    queue.value = queue.value.slice(1);
+    current.detachIframe();
+
+    const entry: ScrollerSortedEntry = markRaw({
+      cardBridge: current,
+      direction,
+      sortedAt: Date.now(),
+      title: current.title,
+      subjectName: current.subjectName,
+      sequence: current.sequence,
+      summary: current.summary ?? undefined,
+    });
+
+    buckets[direction] = [entry, ...buckets[direction]];
+    history.value = [entry, ...history.value];
+
+    void triggerSortHaptic(direction);
+
+    void current.review(direction).catch((err) => {
+      console.error(`[useScroller] Review failed for card "${current.id}":`, err);
+    });
+
+    if (queue.value.length === 0 && algorithm.value) {
+      void startSessionAndLoadQueue(true).catch((err) => {
+        console.error('[useScroller] Failed to advance to next session:', err);
+      });
+    }
+
+    return entry;
+  }
+
+  function undoLastSwipe(): ScrollerSortedEntry | null {
+    const [last, ...rest] = history.value;
+    if (!last) return null;
+
+    history.value = rest;
+    buckets[last.direction] = buckets[last.direction].filter(
+      (item) => item.cardBridge.id !== last.cardBridge.id,
+    );
+
+    activeCardsById.set(last.cardBridge.id, last.cardBridge);
+    queue.value = [last.cardBridge, ...queue.value];
+    void triggerUndoHaptic();
+    return last;
+  }
+
+  function restoreFromBucket(direction: SwipeDirection, cardId: string): boolean {
+    const bucketList = buckets[direction];
+    const index = bucketList.findIndex((item) => item.cardBridge.id === cardId);
+    if (index === -1) return false;
+
+    const entry = bucketList[index] as ScrollerSortedEntry;
+    buckets[direction] = bucketList.filter((_, i) => i !== index);
+    history.value = history.value.filter((item) => item.cardBridge.id !== cardId);
+
+    activeCardsById.set(entry.cardBridge.id, entry.cardBridge);
+    queue.value = [entry.cardBridge, ...queue.value];
+    void triggerUndoHaptic();
+    return true;
+  }
+
+  async function reloadCurrentWorker(): Promise<void> {
+    const bridge = algorithm.value?.currentSubject?.bridge;
+    if (!bridge) return;
+    error.value = null;
+    await bridge.reload({ resetAttempts: true });
+    await updateQueue();
+  }
+
+  function resetHistory(): void {
+    history.value = [];
+    buckets.up = [];
+    buckets.right = [];
+    buckets.down = [];
+    buckets.left = [];
+  }
+
+  function dispose(): void {
+    disposeAllWorkers();
+    algorithm.value = null;
+    ready.value = false;
+  }
+
+  return {
+    queue,
+    visibleCards,
+    topCard,
+    currentSubject,
+    algorithm,
+    workers,
+    ready,
+    loading,
+    error,
+    history,
+    buckets,
+    totalSorted,
+    queueLength,
+    canUndo,
+    lastAction,
+    initSubjects,
+    startSessionAndLoadQueue,
+    updateQueue,
+    swipeTopCard,
+    undoLastSwipe,
+    restoreFromBucket,
+    reloadCurrentWorker,
+    resetHistory,
+    dispose,
+  };
 }

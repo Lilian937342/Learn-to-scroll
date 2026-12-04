@@ -1,118 +1,429 @@
-import {LocalDatabase} from "@/services/localDatabase.ts";
-import {CardBridge, messageHandler} from "@/composables/useScroller.ts";
-import {requestHandler} from "@/composables/useWorkerRequests.ts";
+import { updateSubjectStateJson } from '@/db/repositories/subjects';
+import { LocalDatabase, type LocalSqlMethod } from '@/services/localDatabase';
+import { requestHandler, toPlainClone } from '@/services/requestHandler';
 
-export type WorkerRequests<T> = {
-    requestId: string
-    resolve: (res: T) => void
-    reject: (reason?: any) => void
-    timeout?: number
+export type WorkerBridgeStatus = 'idle' | 'ready' | 'reloading' | 'error' | 'disposed';
+
+export interface Card {
+  id?: string;
+  title?: string;
+  versoPath: string;
+  data: Record<string, unknown>;
+  state: Record<string, unknown>;
+  endState?: Record<string, unknown>;
 }
 
-export type Card = {
-    versoPath: string
-    data: Object
-    state: Object
-
-    endState?: Object
+export interface AlgorithmBridgeOptions {
+  rootPath?: string | null;
+  subjectId?: string;
+  subjectName?: string;
+  initialState?: Record<string, unknown>;
+  workerOptions?: WorkerOptions;
+  maxAutoRestarts?: number;
+  onMessageEvent?: (event: MessageEvent) => void;
+  onWorkerError?: (error: Error, bridge: AlgorithmBridge) => void;
+  onStateUpdated?: (subjectId: string, state: Record<string, unknown>) => void;
 }
 
+function generateBridgeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `bridge-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `bridge-${Math.random().toString(36).slice(2, 8)}-${Date.now().toString(36)}`;
+}
+
+function joinNormalizedPath(rootPath: string | null, relativePath: string): string {
+  const cleanRel = relativePath
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .split('/')
+    .filter((segment) => segment && segment !== '.' && segment !== '..')
+    .join('/');
+
+  if (!rootPath) return cleanRel;
+
+  const cleanRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  return cleanRel ? `${cleanRoot}/${cleanRel}` : cleanRoot;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeCard(raw: unknown, rootPath: string | null): Card | null {
+  if (!isPlainRecord(raw)) return null;
+
+  const versoCandidate = raw.versoPath ?? raw.subfolder ?? raw.path;
+  if (typeof versoCandidate !== 'string' || !versoCandidate.trim()) {
+    return null;
+  }
+
+  return {
+    id: typeof raw.id === 'string' ? raw.id : undefined,
+    title: typeof raw.title === 'string' ? raw.title : undefined,
+    versoPath: joinNormalizedPath(rootPath, versoCandidate),
+    data: isPlainRecord(raw.data) ? raw.data : {},
+    state: isPlainRecord(raw.state) ? raw.state : {},
+    endState: isPlainRecord(raw.endState) ? raw.endState : undefined,
+  };
+}
+
+/**
+ * Manages an isolated algorithm Web Worker created internally from a `Blob`.
+ * Because the bridge owns the `Blob` and Worker lifecycle, crashed workers can be
+ * cleanly terminated and reloaded on demand or automatically after an error.
+ */
 export class AlgorithmBridge {
-    worker: Worker
-    database: LocalDatabase | null = null
-    pendingWorkerRequests: WorkerRequests<any>[] = []
-    queue: Card[] = []
-    rootPath: string | null = null
-    id: string
+  readonly id: string;
+  readonly subjectId: string;
+  readonly subjectName: string;
 
-    constructor(worker: Worker, database?: LocalDatabase) {
-        this.worker = worker
-        if (database)
-            this.database = database
-        this.id = Math.random().toFixed(4).slice(2, 6) + Date.now().toFixed(0);
+  private readonly workerBlob: Blob;
+  private readonly workerOptions?: WorkerOptions;
+  private readonly maxAutoRestarts: number;
+  private readonly onMessageEvent?: (event: MessageEvent) => void;
+  private readonly onWorkerError?: (error: Error, bridge: AlgorithmBridge) => void;
+  private readonly onStateUpdated?: (subjectId: string, state: Record<string, unknown>) => void;
 
-        this.init()
+  private worker: Worker | null = null;
+  private workerUrl: string | null = null;
+  private restartCount = 0;
+  private reloadPromise: Promise<void> | null = null;
+  private stateSnapshot: Record<string, unknown>;
+
+  database: LocalDatabase | null = null;
+  rootPath: string | null = null;
+  queue: Card[] = [];
+  status: WorkerBridgeStatus = 'idle';
+  lastError: Error | null = null;
+
+  constructor(
+    workerBlob: Blob,
+    database?: LocalDatabase | null,
+    options: AlgorithmBridgeOptions = {},
+  ) {
+    if (!(workerBlob instanceof Blob)) {
+      throw new TypeError('AlgorithmBridge requires a Blob containing the worker script.');
     }
 
-    async sendWorkerRequest<T>(action: string, payload: Object, timeout: number = 10000) {
-        return await requestHandler.sendRequest(action, payload, this.worker)
-        // const requestId = Date.now().toFixed(0) + Math.random().toFixed(4).slice(2, 6);
-        // return new Promise<T>((resolve, reject) => {
-        //     this.worker.postMessage({
-        //         requestId,
-        //         payload,
-        //         action
-        //     })
-        //     this.pendingWorkerRequests.push({requestId, resolve, reject})
-        //     window.setTimeout(() => {
-        //         reject("timeout")
-        //         this.pendingWorkerRequests = this.pendingWorkerRequests.filter(r => r.requestId !== requestId)
-        //     }, timeout)
-        // })
+    this.workerBlob = workerBlob;
+    this.database = database ?? null;
+    this.id = generateBridgeId();
+    this.subjectId = options.subjectId ?? this.id;
+    this.subjectName = options.subjectName ?? this.subjectId;
+    this.rootPath = options.rootPath ?? null;
+    this.stateSnapshot = options.initialState ? { ...options.initialState } : {};
+    this.workerOptions = options.workerOptions;
+    this.maxAutoRestarts = options.maxAutoRestarts ?? 3;
+    this.onMessageEvent = options.onMessageEvent;
+    this.onWorkerError = options.onWorkerError;
+    this.onStateUpdated = options.onStateUpdated;
+
+    this.spawnWorker();
+  }
+
+  private readonly boundMessageListener = (event: MessageEvent) => {
+    this.handleRawWorkerMessage(event);
+  };
+
+  private readonly boundErrorListener = (event: ErrorEvent) => {
+    event.preventDefault?.();
+    const error = new Error(
+      event.message || `Worker crashed for subject "${this.subjectName}"`,
+    );
+    this.handleWorkerCrash(error);
+  };
+
+  private readonly boundMessageErrorListener = () => {
+    const error = new Error(
+      `Worker message deserialization failed for subject "${this.subjectName}"`,
+    );
+    this.handleWorkerCrash(error);
+  };
+
+  private spawnWorker(): Worker {
+    this.teardownWorkerInstance();
+
+    const url = URL.createObjectURL(this.workerBlob);
+    const worker = new Worker(url, this.workerOptions);
+
+    this.workerUrl = url;
+    this.worker = worker;
+    this.status = 'ready';
+    this.lastError = null;
+
+    worker.addEventListener('message', this.boundMessageListener);
+    worker.addEventListener('error', this.boundErrorListener);
+    worker.addEventListener('messageerror', this.boundMessageErrorListener);
+
+    worker.postMessage(
+      toPlainClone({
+        action: 'state',
+        payload: {
+          bridgeId: this.id,
+          subjectId: this.subjectId,
+          state: this.stateSnapshot,
+        },
+      }),
+    );
+
+    return worker;
+  }
+
+  private teardownWorkerInstance(): void {
+    if (this.worker) {
+      const deadWorker = this.worker;
+      this.worker = null;
+      deadWorker.removeEventListener('message', this.boundMessageListener);
+      deadWorker.removeEventListener('error', this.boundErrorListener);
+      deadWorker.removeEventListener('messageerror', this.boundMessageErrorListener);
+      requestHandler.rejectAllForTarget(deadWorker, 'Algorithm worker was reloaded or disposed');
+      deadWorker.terminate();
     }
 
-    validateMessage(msg: Object) {
-        // @ts-ignore
-        return msg.hasOwnProperty("requestId") && msg.hasOwnProperty("payload") && msg.hasOwnProperty("event") && msg["bridge"] === this.id
+    if (this.workerUrl) {
+      URL.revokeObjectURL(this.workerUrl);
+      this.workerUrl = null;
+    }
+  }
+
+  private handleWorkerCrash(error: Error): void {
+    if (this.status === 'disposed') return;
+
+    this.lastError = error;
+    this.status = 'error';
+    console.error(`[AlgorithmBridge:${this.subjectId}] Worker error:`, error);
+    this.onWorkerError?.(error, this);
+
+    this.teardownWorkerInstance();
+
+    if (this.restartCount < this.maxAutoRestarts) {
+      this.restartCount += 1;
+      void this.reload({ resetAttempts: false }).catch((reloadError) => {
+        console.error(
+          `[AlgorithmBridge:${this.subjectId}] Automatic worker reload failed:`,
+          reloadError,
+        );
+      });
+    }
+  }
+
+  /**
+   * Terminates any existing worker and creates a fresh Worker instance from the stored Blob.
+   */
+  async reload(options: { resetAttempts?: boolean } = {}): Promise<void> {
+    if (this.status === 'disposed') {
+      throw new Error(`Cannot reload disposed AlgorithmBridge "${this.subjectId}".`);
     }
 
-    handleMessage(action: string, payload: Object) {
-
+    if (options.resetAttempts !== false) {
+      this.restartCount = 0;
     }
 
-    init() {
-        this.worker.addEventListener("message", messageHandler)
-        // this.worker.addEventListener("message", async (m) => {
-        //     const msg = m.data
-        //     console.log(msg)
-        //
-        //     // Type validation
-        //     if (typeof msg !== "object" || !this.validateMessage(msg)) return
-        //     const {requestId, payload, event} = msg
-        //     switch (event) {
-        //         case "response":
-        //             const request = this.pendingWorkerRequests.find(r => requestId === r.requestId)
-        //             if (request) {
-        //                 if (msg["error"])
-        //                     request.reject(msg["error"])
-        //                 else
-        //                     request.resolve(payload)
-        //             }
-        //             break
-        //         case "sql":
-        //             const {sql, params, method} = payload
-        //             const res = await this.database?.execute(sql, params, method)
-        //             console.log("LOCAL", res);
-        //             this.worker.postMessage({
-        //                 requestId, event: "response", payload: res!.rows
-        //             })
-        //
-        //     }
-        // })
-        this.worker.postMessage({
-            action: "state",
-            payload: {
-                bridgeId: this.id
-            }
-        })
+    if (this.reloadPromise) {
+      return this.reloadPromise;
     }
 
-    async getQueue() {
-        const {queue} = await this.sendWorkerRequest<{ queue: Card[] }>("queue", {})
+    this.status = 'reloading';
+    this.reloadPromise = Promise.resolve()
+      .then(() => {
+        this.spawnWorker();
+      })
+      .finally(() => {
+        this.reloadPromise = null;
+      });
 
-        return queue.map(c => {
-            return new CardBridge({...c, versoPath: this.rootPath + c.versoPath}, this)
-        })
+    return this.reloadPromise;
+  }
+
+  private async ensureWorker(): Promise<Worker> {
+    if (this.status === 'disposed') {
+      throw new Error(`AlgorithmBridge "${this.subjectId}" has been disposed.`);
+    }
+    if (this.reloadPromise) {
+      await this.reloadPromise;
+    }
+    if (!this.worker) {
+      await this.reload({ resetAttempts: false });
+    }
+    if (!this.worker) {
+      throw new Error(`Worker unavailable for subject "${this.subjectId}".`);
+    }
+    return this.worker;
+  }
+
+  private handleRawWorkerMessage(event: MessageEvent): void {
+    // Allow centralized messageHandler in useScroller to inspect/route messages if registered.
+    if (this.onMessageEvent) {
+      this.onMessageEvent(event);
+      return;
     }
 
-    async reviewCard(card: Card, dir: string) {
-        const res = await this.sendWorkerRequest("review", {card})
+    const msg = event.data;
+    if (!isPlainRecord(msg)) return;
+
+    const action =
+      typeof msg.action === 'string'
+        ? msg.action
+        : typeof msg.event === 'string'
+          ? msg.event
+          : null;
+    if (!action) return;
+
+    const requestId = typeof msg.requestId === 'string' ? msg.requestId : undefined;
+    const payload = isPlainRecord(msg.payload) ? msg.payload : {};
+
+    if (action === 'response' && requestId) {
+      if (msg.error) {
+        requestHandler.handle(requestId, msg.error, true);
+      } else {
+        requestHandler.handle(requestId, msg.payload, false);
+      }
+      return;
     }
 
-    async getUrgencyCoeff() {
-        // Urgency coeff : negative = ineligibility / 0-1 = reduce urgency / 1+ = urgent
-        const {urgency} = await this.sendWorkerRequest<{ urgency: number }>("urgency", {})
-        return urgency || 1
-    }
+    void this.handleMessage(action, payload, requestId);
+  }
 
+  async sendWorkerRequest<T>(
+    action: string,
+    payload: Record<string, unknown>,
+    timeout = 10000,
+  ): Promise<T> {
+    const worker = await this.ensureWorker();
+    try {
+      const result = await requestHandler.sendRequest<T>(action, payload, worker, timeout);
+      this.restartCount = 0;
+      return result;
+    } catch (error) {
+      // If the worker crashed mid-request, reload cleanly once so subsequent calls recover.
+      if (!this.worker && this.status !== 'disposed' && this.restartCount < this.maxAutoRestarts) {
+        this.restartCount += 1;
+        await this.reload({ resetAttempts: false });
+      }
+      throw error;
+    }
+  }
+
+  private replyToWorker(requestId: string | undefined, payload: unknown, error?: string): void {
+    if (!requestId || !this.worker) return;
+    this.worker.postMessage(
+      toPlainClone({
+        requestId,
+        action: 'response',
+        event: 'response',
+        ...(error ? { error } : { payload }),
+      }),
+    );
+  }
+
+  async handleMessage(
+    action: string,
+    payload: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<void> {
+    switch (action) {
+      case 'sql':
+      case 'db:query': {
+        if (!this.database) {
+          this.replyToWorker(requestId, null, 'No local database attached to this subject.');
+          return;
+        }
+        const sql = typeof payload.sql === 'string' ? payload.sql : '';
+        const params = Array.isArray(payload.params) ? payload.params : [];
+        const method: LocalSqlMethod =
+          payload.method === 'run' ||
+          payload.method === 'get' ||
+          payload.method === 'values'
+            ? payload.method
+            : 'all';
+
+        try {
+          const result = await this.database.execute(sql, params, method);
+          this.replyToWorker(requestId, result.rows);
+        } catch (err) {
+          this.replyToWorker(
+            requestId,
+            null,
+            err instanceof Error ? err.message : 'SQL execution failed',
+          );
+        }
+        return;
+      }
+
+      case 'state':
+      case 'state:update':
+      case 'updateState': {
+        const nextState = isPlainRecord(payload.state) ? payload.state : payload;
+        this.stateSnapshot = { ...nextState };
+        try {
+          await updateSubjectStateJson(this.subjectId, this.stateSnapshot);
+          this.onStateUpdated?.(this.subjectId, this.stateSnapshot);
+          this.replyToWorker(requestId, { ok: true });
+        } catch (err) {
+          this.replyToWorker(
+            requestId,
+            null,
+            err instanceof Error ? err.message : 'Failed to persist subject state',
+          );
+        }
+        return;
+      }
+
+      default:
+        if (requestId) {
+          this.replyToWorker(requestId, null, `Unsupported bridge action "${action}"`);
+        }
+    }
+  }
+
+  async getQueue(): Promise<Card[]> {
+    const response = await this.sendWorkerRequest<{ queue?: unknown[] } | unknown[]>('queue', {});
+    const rawItems = Array.isArray(response)
+      ? response
+      : isPlainRecord(response) && Array.isArray(response.queue)
+        ? response.queue
+        : [];
+
+    const cards = rawItems
+      .map((item) => normalizeCard(item, this.rootPath))
+      .filter((card): card is Card => card !== null);
+
+    this.queue = cards;
+    return cards;
+  }
+
+  async reviewCard(card: Card, dir: string): Promise<unknown> {
+    return this.sendWorkerRequest('review', { card, dir });
+  }
+
+  async getUrgencyCoeff(): Promise<number> {
+    try {
+      const response = await this.sendWorkerRequest<{ urgency?: number } | number>(
+        'urgency',
+        {},
+        5000,
+      );
+      const value =
+        typeof response === 'number'
+          ? response
+          : isPlainRecord(response) && typeof response.urgency === 'number'
+            ? response.urgency
+            : 1;
+
+      return Number.isFinite(value) ? value : 1;
+    } catch (error) {
+      console.warn(
+        `[AlgorithmBridge:${this.subjectId}] Falling back to urgency=1 after error:`,
+        error,
+      );
+      return 1;
+    }
+  }
+
+  dispose(): void {
+    this.status = 'disposed';
+    this.teardownWorkerInstance();
+    void this.database?.close();
+  }
 }

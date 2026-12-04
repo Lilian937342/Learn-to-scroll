@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw } from 'lucide-vue-next';
+import type { ScrollerSortedEntry } from '@/composables/useScroller';
 import { useSettings } from '@/composables/useSettings';
-import { DIRECTIONS, type SortedEntry, type SwipeDirection } from '@/types/card';
+import { DIRECTIONS, type SwipeDirection } from '@/types/card';
 
 const props = defineProps<{
-  buckets: Record<SwipeDirection, SortedEntry[]>;
+  buckets: Record<SwipeDirection, ScrollerSortedEntry[]>;
   totalSorted: number;
   queueLength: number;
 }>();
@@ -42,7 +43,7 @@ function getIcon(direction: SwipeDirection) {
       <div class="flex items-center gap-2 text-xs text-[#63635E] tabular-nums">
         <span>{{ totalSorted }} sorted</span>
         <span aria-hidden="true">·</span>
-        <span>{{ queueLength }} buffered</span>
+        <span>{{ queueLength }} in queue</span>
       </div>
     </div>
 
@@ -91,23 +92,23 @@ function getIcon(direction: SwipeDirection) {
       <ul v-if="activeEntries.length > 0" class="divide-y divide-[#F0F0EC]">
         <li
           v-for="entry in activeEntries"
-          :key="entry.card.id"
+          :key="entry.cardBridge.id"
           class="flex items-center justify-between gap-3 py-3.5"
         >
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-medium text-[#141413]">
-              {{ entry.card.title }}
+              {{ entry.title }}
             </p>
             <div class="mt-0.5 flex items-center gap-1.5 text-xs text-[#7A7A74]">
-              <span>{{ entry.card.category }}</span>
+              <span class="truncate">{{ entry.subjectName }}</span>
               <span aria-hidden="true">·</span>
               <span class="font-mono text-[11px] tabular-nums">
-                #{{ String(entry.card.sequence).padStart(3, '0') }}
+                #{{ String(entry.sequence).padStart(3, '0') }}
               </span>
-              <template v-if="entry.card.bridgeSummary">
+              <template v-if="entry.summary">
                 <span aria-hidden="true">·</span>
                 <span class="truncate font-mono text-[11px] text-[#52524E]">
-                  {{ entry.card.bridgeSummary }}
+                  {{ entry.summary }}
                 </span>
               </template>
             </div>
@@ -116,7 +117,7 @@ function getIcon(direction: SwipeDirection) {
           <button
             type="button"
             class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
-            @click="emit('restore', selectedDirection, entry.card.id)"
+            @click="emit('restore', selectedDirection, entry.cardBridge.id)"
           >
             <RotateCcw class="h-3.5 w-3.5" />
             <span>Return</span>

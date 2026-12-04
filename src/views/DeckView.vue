@@ -1,41 +1,77 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
-import { FolderArchive, Layers, RotateCcw, Settings, X } from 'lucide-vue-next';
+import {
+  AlertCircle,
+  FolderArchive,
+  Layers,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  X,
+} from 'lucide-vue-next';
 import BucketPanel from '@/components/BucketPanel.vue';
 import CardStack from '@/components/CardStack.vue';
-import { useInfiniteDeck } from '@/composables/useInfiniteDeck';
+import { useScroller } from '@/composables/useScroller';
 import { useSettings } from '@/composables/useSettings';
-import { useSubjects } from '@/composables/useSubjects';
 import { registerBackInterceptor } from '@/services/navigation';
 import type { SwipeDirection } from '@/types/card';
 
-const deck = useInfiniteDeck();
+const scroller = useScroller();
 const { getDirectionMeta } = useSettings();
-const subjectsState = useSubjects();
 const cardStackRef = ref<{ triggerSwipe: (direction: SwipeDirection) => void } | null>(null);
 const mobileSheetOpen = ref(false);
 
 let removeBackInterceptor: (() => void) | null = null;
 
+watch(
+  () => scroller.ready.value,
+  async (isReady) => {
+    if (!isReady || !scroller.algorithm.value) return;
+    if (scroller.queue.value.length > 0) return;
+
+    try {
+      await scroller.startSessionAndLoadQueue();
+    } catch (err) {
+      console.error('[DeckView] Failed to start session and load queue:', err);
+    }
+  },
+  { immediate: true },
+);
+
 function handleTriggerSort(direction: SwipeDirection) {
+  if (scroller.visibleCards.value.length === 0) return;
   if (cardStackRef.value) {
     cardStackRef.value.triggerSwipe(direction);
   } else {
-    deck.sortTopCard(direction);
+    void scroller.swipeTopCard(direction);
   }
 }
 
 function handleDeckCommit(direction: SwipeDirection) {
-  deck.sortTopCard(direction);
+  void scroller.swipeTopCard(direction);
 }
 
 function handleUndo() {
-  deck.undoLastSort();
+  scroller.undoLastSwipe();
 }
 
 function handleRestore(direction: SwipeDirection, cardId: string) {
-  deck.restoreFromBucket(direction, cardId);
+  scroller.restoreFromBucket(direction, cardId);
+}
+
+async function handleReloadQueue() {
+  try {
+    if (scroller.error.value) {
+      await scroller.reloadCurrentWorker();
+    } else if (!scroller.currentSubject.value) {
+      await scroller.startSessionAndLoadQueue();
+    } else {
+      await scroller.updateQueue();
+    }
+  } catch (err) {
+    console.error('[DeckView] Reload failed:', err);
+  }
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -98,25 +134,32 @@ onBeforeUnmount(() => {
 
         <!-- Zone 2: Quiet inline progress summary on desktop -->
         <div class="hidden items-center gap-2 text-xs text-[#63635E] md:flex">
-          <span class="tabular-nums">{{ deck.totalSorted.value }} sorted</span>
-          <span aria-hidden="true">·</span>
-          <span v-if="deck.lastAction.value" class="max-w-[280px] truncate">
-            Last: {{ deck.lastAction.value.card.title }} →
-            {{ getDirectionMeta(deck.lastAction.value.direction).label }}
+          <span v-if="scroller.currentSubject.value" class="font-medium text-[#141413]">
+            {{ scroller.currentSubject.value.name || scroller.currentSubject.value.id }}
           </span>
-          <span v-else>Infinite 4-way card pile</span>
+          <span v-if="scroller.currentSubject.value" aria-hidden="true">·</span>
+          <span class="tabular-nums">{{ scroller.queueLength.value }} queued</span>
+          <span aria-hidden="true">·</span>
+          <span class="tabular-nums">{{ scroller.totalSorted.value }} sorted</span>
+          <template v-if="scroller.lastAction.value">
+            <span aria-hidden="true">·</span>
+            <span class="max-w-[220px] truncate">
+              Last: {{ scroller.lastAction.value.title }} →
+              {{ getDirectionMeta(scroller.lastAction.value.direction).label }}
+            </span>
+          </template>
         </div>
 
-        <!-- Zone 3: Contextual actions + Settings navigation -->
+        <!-- Zone 3: Contextual actions + Decks & Settings navigation -->
         <div class="flex items-center gap-1.5 shrink-0">
           <button
-            v-if="deck.totalSorted.value > 0"
+            v-if="scroller.canUndo.value"
             type="button"
             class="hidden min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:inline-flex whitespace-nowrap shrink-0 cursor-pointer"
-            @click="deck.resetDeck()"
+            @click="handleUndo"
           >
             <RotateCcw class="h-3.5 w-3.5" />
-            <span>Reset</span>
+            <span>Undo</span>
           </button>
 
           <button
@@ -127,7 +170,7 @@ onBeforeUnmount(() => {
             <Layers class="h-4 w-4" />
             <span>Piles</span>
             <span class="font-mono text-[11px] opacity-80 tabular-nums">
-              {{ deck.totalSorted.value }}
+              {{ scroller.totalSorted.value }}
             </span>
           </button>
 
@@ -162,49 +205,57 @@ onBeforeUnmount(() => {
         aria-label="Card sorting pile"
       >
         <CardStack
-          v-if="deck.visibleCards.value.length > 0"
+          v-if="scroller.visibleCards.value.length > 0"
           ref="cardStackRef"
-          :cards="deck.visibleCards.value"
-          :buckets="deck.buckets"
-          :total-sorted="deck.totalSorted.value"
+          :cards="scroller.visibleCards.value"
           @sort="handleDeckCommit"
-          @update-bridge-summary="deck.updateCardBridgeSummary"
         />
 
+        <!-- Error / Loading / Empty State -->
         <div
           v-else
           class="my-auto flex max-w-sm flex-col items-center rounded-2xl border border-[#E5E5E0] bg-white px-6 py-10 text-center"
         >
-          <FolderArchive class="h-6 w-6 text-[#63635E]" />
+          <AlertCircle v-if="scroller.error.value" class="h-6 w-6 text-[#9E2A21]" />
+          <FolderArchive v-else class="h-6 w-6 text-[#63635E]" />
+
           <h2 class="mt-3 font-display text-base font-semibold tracking-tight text-[#141413]">
             {{
-              subjectsState.loadingSession.value
-                ? 'Building session queue…'
-                : 'No active cards in session'
+              scroller.error.value
+                ? 'Worker queue unavailable'
+                : scroller.loading.value || !scroller.ready.value
+                  ? 'Loading session queue…'
+                  : 'No cards in queue'
             }}
           </h2>
+
           <p class="mt-1.5 text-xs leading-relaxed text-[#63635E]">
             {{
-              subjectsState.hasSubjects.value && !subjectsState.hasActiveSubjects.value
-                ? 'All imported subjects are currently excluded. Enable at least one subject in Decks.'
-                : 'Rebuild the session queue or manage your imported deck archives.'
+              scroller.error.value
+                ? scroller.error.value
+                : scroller.loading.value || !scroller.ready.value
+                  ? 'Starting algorithm workers and fetching the next card batch.'
+                  : 'Reload the queue or configure active subjects in Decks.'
             }}
           </p>
+
           <div class="mt-5 flex items-center gap-2.5">
+            <button
+              type="button"
+              :disabled="scroller.loading.value"
+              class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:opacity-50 cursor-pointer"
+              @click="handleReloadQueue"
+            >
+              <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': scroller.loading.value }" />
+              <span>{{ scroller.error.value ? 'Reload worker' : 'Refresh queue' }}</span>
+            </button>
+
             <RouterLink
               :to="{ name: 'decks' }"
-              class="inline-flex min-h-[44px] items-center rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28]"
+              class="inline-flex min-h-[44px] items-center rounded-xl border border-[#E2E2DC] bg-white px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F7F7F5]"
             >
               Open Decks
             </RouterLink>
-            <button
-              v-if="subjectsState.hasActiveSubjects.value"
-              type="button"
-              class="inline-flex min-h-[44px] items-center rounded-xl border border-[#E2E2DC] bg-white px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F7F7F5] cursor-pointer"
-              @click="subjectsState.rebuildSessionQueue()"
-            >
-              Rebuild queue
-            </button>
           </div>
         </div>
       </section>
@@ -215,9 +266,9 @@ onBeforeUnmount(() => {
         aria-label="Sorted card piles"
       >
         <BucketPanel
-          :buckets="deck.buckets"
-          :total-sorted="deck.totalSorted.value"
-          :queue-length="deck.queueLength.value"
+          :buckets="scroller.buckets"
+          :total-sorted="scroller.totalSorted.value"
+          :queue-length="scroller.queueLength.value"
           @restore="handleRestore"
         />
       </aside>
@@ -257,9 +308,9 @@ onBeforeUnmount(() => {
 
           <div class="min-h-0 flex-1 overflow-hidden">
             <BucketPanel
-              :buckets="deck.buckets"
-              :total-sorted="deck.totalSorted.value"
-              :queue-length="deck.queueLength.value"
+              :buckets="scroller.buckets"
+              :total-sorted="scroller.totalSorted.value"
+              :queue-length="scroller.queueLength.value"
               @restore="handleRestore"
             />
           </div>

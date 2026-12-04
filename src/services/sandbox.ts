@@ -1,130 +1,479 @@
-import {db} from "@/db/client.ts";
-import {Directory, Encoding, Filesystem} from "@capacitor/filesystem";
-import {subjectsTable} from "@/db/schema.ts";
-import testDatabaseUrl from "./database.sqlite?url";
-import testAlgo from "./testalgo.js?url";
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { eq } from 'drizzle-orm';
+import { db, initDatabase } from '@/db/client';
+import { subjectsTable } from '@/db/schema';
+import { getSqlJs } from '@/services/localDatabase';
 
-const TEST_ALGO = `
-console.log("WORKER STARTED")
-onmessage = (s)=>{
-        setTimeout(()=>{
-        postMessage({requestId: "test", payload: {test: 2}, event: "response"})            
-        }, 3000)
+const DEV_LAN_SERVER_URL = 'http://10.70.182.55:8081/';
+const FETCH_TIMEOUT_MS = 1800;
+
+interface DiscoveredEntry {
+  type: 'file' | 'dir';
+  url: string;
+  path: string;
 }
-`
 
-async function writeSampleFiles() {
-    const algoResponse = await fetch(testAlgo)
-    if (algoResponse.ok) {
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function copyFromServer(
+  { directory, path }: { directory: Directory; path: string },
+  url: string,
+): Promise<boolean> {
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(url);
+  } catch {
+    return false;
+  }
+
+  if (!response.ok) return false;
+
+  const html = await response.text();
+  const hrefs = html.matchAll(/href="([^"]+)"/g);
+  const entries: DiscoveredEntry[] = [];
+
+  for (const href of hrefs) {
+    const link = href[1];
+    if (!link || link.startsWith('http') || link.startsWith('/') || link.startsWith('..')) continue;
+    const cleaned = link.replace(/^\.\//, '').trim();
+    if (!cleaned || cleaned.includes('..')) continue;
+
+    const linkUrl = new URL(cleaned, url).toString();
+    if (/\.(js|sqlite|sqlite3|db|html|ts|css|json|svg|png|jpg|webp)$/i.test(cleaned)) {
+      entries.push({ type: 'file', url: linkUrl, path: cleaned });
+    } else if (cleaned.endsWith('/')) {
+      entries.push({ type: 'dir', url: linkUrl, path: cleaned });
+    }
+  }
+
+  const fileEntries = entries.filter((e) => e.type === 'file');
+  const dirEntries = entries.filter((e) => e.type === 'dir');
+
+  // Download files in parallel
+  await Promise.all(
+    fileEntries.map(async (file) => {
+      const fileResponse = await fetchWithTimeout(file.url, 5000);
+      if (!fileResponse.ok) {
+        throw new Error(`Failed to fetch ${file.url}: ${fileResponse.status}`);
+      }
+
+      if (/\.(sqlite|sqlite3|db|png|jpg|webp)$/i.test(file.path)) {
+        const bytes = new Uint8Array(await fileResponse.arrayBuffer());
         await Filesystem.writeFile({
-            directory: Directory.Data,
-            path: "subjects/test_sub/algorithm.js",
-            data: await algoResponse.blob(),
-            recursive: true,
-            encoding: Encoding.UTF8
-        })
+          directory,
+          path: `${path}${file.path}`,
+          data: encodeBase64(bytes),
+          recursive: true,
+        });
+      } else {
+        await Filesystem.writeFile({
+          directory,
+          path: `${path}${file.path}`,
+          data: await fileResponse.text(),
+          recursive: true,
+          encoding: Encoding.UTF8,
+        });
+      }
+    }),
+  );
+
+  // Recurse into subdirectories in parallel
+  await Promise.all(
+    dirEntries.map((dir) =>
+      copyFromServer({ directory, path: `${path}${dir.path}` }, dir.url),
+    ),
+  );
+
+  return true;
+}
+
+const BUILTIN_SAMPLE_ALGO_JS = `let bridgeId = null;
+let pending = new Map();
+let reqCounter = 0;
+
+function sendSql(sql, params = [], method = 'all') {
+  const requestId = 'sql-' + Date.now() + '-' + (++reqCounter);
+  return new Promise((resolve, reject) => {
+    pending.set(requestId, { resolve, reject });
+    postMessage({
+      bridge: bridgeId,
+      requestId,
+      action: 'sql',
+      payload: { sql, params, method },
+    });
+  });
+}
+
+onmessage = async (event) => {
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.action === 'response' && msg.requestId) {
+    const entry = pending.get(msg.requestId);
+    if (!entry) return;
+    pending.delete(msg.requestId);
+    if (msg.error) entry.reject(new Error(String(msg.error)));
+    else entry.resolve(msg.payload);
+    return;
+  }
+
+  if (msg.action === 'state') {
+    bridgeId = msg.payload && msg.payload.bridgeId ? msg.payload.bridgeId : bridgeId;
+    return;
+  }
+
+  const requestId = msg.requestId;
+  try {
+    if (msg.action === 'urgency') {
+      const rows = await sendSql('SELECT COUNT(*) FROM cards WHERE reps = 0', [], 'get');
+      const count = Array.isArray(rows) ? Number(rows[0] || 0) : 1;
+      postMessage({
+        action: 'response',
+        requestId,
+        payload: { urgency: count > 0 ? 1.25 : 0.8 },
+      });
+      return;
     }
 
-
-    const response = await fetch(testDatabaseUrl)
-    if (!response.ok) {
-        throw new Error(`Failed to load sample database: ${response.status} ${response.statusText}`)
+    if (msg.action === 'queue') {
+      const rows = await sendSql(
+        'SELECT id, front, back, hint, category, reps, verso_path FROM cards ORDER BY due_at ASC, reps ASC LIMIT ?',
+        [12],
+        'all',
+      );
+      const queue = (Array.isArray(rows) ? rows : []).map((row) => ({
+        id: String(row[0]),
+        title: String(row[1]),
+        versoPath: String(row[6] || 'card-app'),
+        data: {
+          id: String(row[0]),
+          front: String(row[1]),
+          back: String(row[2]),
+          hint: String(row[3] || ''),
+          category: String(row[4] || 'Core'),
+          reps: Number(row[5] || 0),
+        },
+        state: {
+          reps: Number(row[5] || 0),
+        },
+      }));
+      postMessage({ action: 'response', requestId, payload: { queue } });
+      return;
     }
 
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    let binary = ""
-    const chunkSize = 0x8000
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+    if (msg.action === 'review') {
+      const card = msg.payload && msg.payload.card;
+      const dir = msg.payload && msg.payload.dir ? String(msg.payload.dir) : 'right';
+      const itemId = card && card.data && card.data.id ? String(card.data.id) : null;
+      if (itemId) {
+        const delayMs = dir === 'left' ? 60000 : dir === 'down' ? 300000 : 1800000;
+        const delta = dir === 'left' ? 0 : 1;
+        await sendSql(
+          'UPDATE cards SET reps = reps + ?, due_at = ? WHERE id = ?',
+          [delta, Date.now() + delayMs, itemId],
+          'run',
+        );
+      }
+      postMessage({ action: 'response', requestId, payload: { ok: true, dir } });
+      return;
     }
+  } catch (err) {
+    postMessage({
+      action: 'response',
+      requestId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+};
+`;
 
-    await Filesystem.writeFile({
+const BUILTIN_CARD_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="card">
+      <header class="top">
+        <span id="category" class="meta">Loading…</span>
+        <span id="reps" class="meta mono"></span>
+      </header>
+      <section class="body">
+        <h1 id="front" class="front">Loading card…</h1>
+        <p id="hint" class="hint"></p>
+        <div id="answer" class="answer hidden">
+          <div class="rule"></div>
+          <p id="back" class="back"></p>
+        </div>
+      </section>
+      <footer class="actions">
+        <button type="button" id="revealBtn" class="btn primary">Reveal answer</button>
+        <div id="swipeActions" class="swipe-row hidden">
+          <button type="button" data-dir="left" class="btn ghost">Again</button>
+          <button type="button" data-dir="down" class="btn ghost">Hard</button>
+          <button type="button" data-dir="right" class="btn primary">Good</button>
+          <button type="button" data-dir="up" class="btn primary">Easy</button>
+        </div>
+      </footer>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>`;
+
+const BUILTIN_CARD_CSS = `* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "DM Sans", sans-serif;
+  background: #ffffff;
+  color: #141413;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  padding: 20px;
+}
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: #63635e;
+}
+.mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+.body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 0;
+}
+.front {
+  font-size: 26px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+.hint { font-size: 14px; color: #63635e; line-height: 1.5; }
+.rule { height: 1px; background: #eaeae5; margin: 12px 0; }
+.back { font-size: 17px; line-height: 1.5; color: #2a2a28; }
+.hidden { display: none !important; }
+.actions { display: flex; flex-direction: column; gap: 8px; }
+.swipe-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.btn {
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid #e2e2dc;
+  background: #f7f7f5;
+  color: #141413;
+}
+.btn.primary { background: #141413; border-color: #141413; color: #ffffff; }
+.btn.ghost { background: #ffffff; color: #52524e; }
+`;
+
+const BUILTIN_CARD_JS = `let cardId = null;
+
+function render(data) {
+  const category = document.getElementById('category');
+  const reps = document.getElementById('reps');
+  const front = document.getElementById('front');
+  const hint = document.getElementById('hint');
+  const back = document.getElementById('back');
+
+  if (category) category.textContent = data.category || 'Card';
+  if (reps) reps.textContent = (data.reps || 0) + ' reviews';
+  if (front) front.textContent = data.front || 'Untitled card';
+  if (hint) hint.textContent = data.hint || '';
+  if (back) back.textContent = data.back || '';
+}
+
+window.addEventListener('message', (event) => {
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.action === 'state' && msg.payload) {
+    cardId = msg.payload.cardId || cardId;
+    render(msg.payload.data || {});
+  }
+});
+
+const revealBtn = document.getElementById('revealBtn');
+const answer = document.getElementById('answer');
+const swipeActions = document.getElementById('swipeActions');
+
+revealBtn?.addEventListener('click', () => {
+  answer?.classList.remove('hidden');
+  revealBtn.classList.add('hidden');
+  swipeActions?.classList.remove('hidden');
+});
+
+document.querySelectorAll('[data-dir]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const direction = btn.getAttribute('data-dir');
+    if (!cardId || !direction) return;
+    window.parent.postMessage({
+      card: cardId,
+      action: 'sort',
+      payload: { direction },
+    }, '*');
+  });
+});
+`;
+
+async function seedBuiltInFallbackSubject(): Promise<void> {
+  const root = 'subjects/test_sub';
+  const SQL = await getSqlJs();
+  const sampleDb = new SQL.Database();
+  sampleDb.run(`
+    CREATE TABLE IF NOT EXISTS cards (
+      id TEXT PRIMARY KEY,
+      front TEXT NOT NULL,
+      back TEXT NOT NULL,
+      hint TEXT,
+      category TEXT,
+      reps INTEGER NOT NULL DEFAULT 0,
+      due_at INTEGER NOT NULL DEFAULT 0,
+      verso_path TEXT NOT NULL
+    );
+  `);
+
+  const now = Date.now();
+  const seedRows: Array<[string, string, string, string, string, number, number, string]> = [
+    ['c-1', 'Spacing Effect', 'Reviewing material across expanding intervals strengthens long-term retention far more than massed cramming.', 'Memory science', 'Learning', 0, now - 5000, 'card-app'],
+    ['c-2', 'Deficit Round Robin', 'Tracks cumulative share deficits across queues so weighted subjects converge to target proportions over time.', 'Session scheduler', 'Algorithms', 0, now - 4000, 'card-app'],
+    ['c-3', 'Web Worker Isolation', 'Running deck algorithms off the main thread prevents UI jank and enforces explicit RPC boundaries for database access.', 'Browser architecture', 'Systems', 0, now - 3000, 'card-app'],
+    ['c-4', 'Blob HTML Assembly', 'Bundling local CSS and JS into an in-memory Blob URL avoids Capacitor /_capacitor_file_/ frame-ancestors restrictions.', 'Capacitor WebView', 'Mobile', 0, now - 2000, 'card-app'],
+    ['c-5', 'Retrieval Practice', 'Actively recalling an answer before revealing it creates stronger memory traces than passive re-reading.', 'Cognitive psychology', 'Learning', 0, now - 1000, 'card-app'],
+    ['c-6', 'Parameterized SQL', 'Binding query arguments separately from SQL text eliminates injection bugs and enables prepared statement reuse.', 'SQLite & Drizzle', 'Systems', 0, now, 'card-app'],
+  ];
+
+  for (const row of seedRows) {
+    sampleDb.run(
+      'INSERT OR REPLACE INTO cards (id, front, back, hint, category, reps, due_at, verso_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      row,
+    );
+  }
+
+  const dbBytes = sampleDb.export();
+  sampleDb.close();
+
+  try {
+    await Filesystem.mkdir({
+      directory: Directory.Data,
+      path: `${root}/card-app`,
+      recursive: true,
+    });
+  } catch {
+    // Directory already exists
+  }
+
+  await Promise.all([
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/algorithm.js`,
+      data: BUILTIN_SAMPLE_ALGO_JS,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/database.sqlite`,
+      data: encodeBase64(dbBytes),
+      recursive: true,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/card-app/app.html`,
+      data: BUILTIN_CARD_HTML,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/card-app/styles.css`,
+      data: BUILTIN_CARD_CSS,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/card-app/app.js`,
+      data: BUILTIN_CARD_JS,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+  ]);
+}
+
+export async function initSample(): Promise<void> {
+  await initDatabase();
+
+  const existingSubjects = await db.query.subjects.findMany({
+    where: eq(subjectsTable.id, 'test-sub'),
+  });
+
+  // Try syncing from local dev server if reachable; otherwise ensure built-in sample files exist.
+  const syncedFromLan = await copyFromServer(
+    { directory: Directory.Data, path: 'subjects/test_sub/' },
+    DEV_LAN_SERVER_URL,
+  );
+
+  if (!syncedFromLan) {
+    let hasAlgorithmFile = false;
+    try {
+      const listing = await Filesystem.readdir({
         directory: Directory.Data,
-        path: "subjects/test_sub/database.db",
-        data: btoa(binary),
-        recursive: true,
-    })
-}
-
-const copyFromServer = async ({directory, path}: { directory: Directory, path: string }, url: string) => {
-    const response = await fetch(url)
-    console.log("fetchin", url)
-    if (!response.ok) return
-
-    const html = await response.text()
-    const hrefs = html.matchAll(/href="([^"]+)"/g)
-    const files = []
-    for (const href of hrefs) {
-        console.log(href)
-        const link = href[1]
-        if (link.startsWith("http")) continue
-        if (link.replace("./", "").replace("../", "").trim() === "") continue
-        if (link.endsWith(".js") || link.endsWith(".sqlite") || link.endsWith(".html") || link.endsWith(".ts") || link.endsWith(".css")) {
-            const linkUrl = url + link.replace("./", "")
-            files.push({
-                type: "file",
-                url: linkUrl,
-                path: link.replace("./", "")
-            })
-        } else {
-            const linkUrl = url + link.replace("./", "")
-            files.push({
-                type: "dir", url: linkUrl, path: link.replace("./", "")
-            })
-        }
+        path: 'subjects/test_sub',
+      });
+      hasAlgorithmFile = listing.files.some((f) => f.name === 'algorithm.js');
+    } catch {
+      hasAlgorithmFile = false;
     }
-    console.log(files)
-    for (const file of files) {
-        if (file.type === "file") {
 
-            const fileResponse = await fetch(file.url)
-            if (!fileResponse.ok) {
-                throw new Error(`Failed to load sample database: ${fileResponse.status} ${fileResponse.statusText}`)
-            }
-            if (file.path.endsWith("sqlite")) {
-                const bytes = new Uint8Array(await fileResponse.arrayBuffer())
-                let binary = ""
-                const chunkSize = 0x8000
-                for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-                    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
-                }
-
-                const res = await Filesystem.writeFile({
-                    directory: Directory.Data,
-                    path: path + file.path,
-                    data: btoa(binary),
-                    recursive: true,
-                })
-                console.log("COPIED", path + file.path, res.uri)
-            } else {
-                const res = await Filesystem.writeFile({
-                    directory: Directory.Data,
-                    path: path + file.path,
-                    data: await fileResponse.text(),
-                    recursive: true,
-                    encoding: Encoding.UTF8
-                })
-                console.log("COPIED", path + file.path, res.uri)
-            }
-        } else {
-            console.log("Dir", file.url)
-            await copyFromServer({directory, path: path + file.path}, file.url)
-        }
+    if (!hasAlgorithmFile) {
+      await seedBuiltInFallbackSubject();
     }
-}
+  }
 
-export async function initSample() {
-    const subjects = await db.query.subjects.findMany({
-        where: {id: "test-sub"}
-    })
-
-    // await writeSampleFiles()
-    await copyFromServer({directory: Directory.Data, path: "subjects/test_sub/"}, "http://10.70.182.55:8081/")
-
-    if (subjects.length === 0) {
-        await db.insert(subjectsTable).values({
-            id: "test-sub",
-            root: "subjects/test_sub",
-        })
-    }
+  if (existingSubjects.length === 0) {
+    await db
+      .insert(subjectsTable)
+      .values({
+        id: 'test-sub',
+        name: 'Core Concepts',
+        description: 'Local sample deck running in an isolated algorithm worker.',
+        root: 'subjects/test_sub',
+        timeProportion: 1,
+        sessionProportion: 1,
+        lambda: 0.5,
+        sessionDurationMs: 15 * 60_000,
+      })
+      .onConflictDoNothing();
+  }
 }

@@ -268,7 +268,7 @@ export async function executeProxyQuery(
           rowsAsObjects.push(stmt.getAsObject() as Record<string, unknown>);
         }
         if (method === 'get') {
-          return { rows: (rowsAsObjects[0] ?? []) as unknown[] };
+          return { rows: (rowsAsObjects[0] ?? []) as unknown as unknown[] };
         }
         return { rows: rowsAsObjects };
       }

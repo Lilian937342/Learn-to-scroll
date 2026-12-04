@@ -1,4 +1,20 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+export const REQUIRED_SUBJECT_COLUMNS = [
+  'id',
+  'name',
+  'description',
+  'root',
+  'version',
+  'stateJson',
+  'sessionDurationMs',
+  'timeProportion',
+  'sessionProportion',
+  'lambda',
+  'excluded',
+] as const;
+
+export const REQUIRED_SESSION_COLUMNS = ['id', 'durationMs', 'subjectId', 'date'] as const;
 
 export const INITIAL_MIGRATION_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS subjects (
@@ -18,7 +34,7 @@ export const INITIAL_MIGRATION_STATEMENTS: string[] = [
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     durationMs INTEGER NOT NULL,
     subjectId TEXT NOT NULL REFERENCES subjects(id),
-    date INTEGER NOT NULL DEFAULT (unixepoch('subsecond') * 1000)
+    date INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER) * 1000)
   );`,
   `CREATE TABLE IF NOT EXISTS app_state (
     key TEXT PRIMARY KEY NOT NULL,

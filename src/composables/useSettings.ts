@@ -1,4 +1,5 @@
 import { computed, reactive, watch } from 'vue';
+import { getAppStateValue, setAppStateValue } from '@/db/repositories/subjects';
 import { DIRECTION_CONFIG, type DirectionMeta, type SwipeDirection } from '@/types/card';
 
 export type SwipeSensitivity = 'light' | 'balanced' | 'firm';

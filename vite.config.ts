@@ -31,11 +31,6 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, 'src'),
-        'scroll-scheduler': fs.existsSync(
-          path.resolve(__dirname, 'packages/Scroll-Algo-Tester/src/index.ts'),
-        )
-          ? path.resolve(__dirname, 'packages/Scroll-Algo-Tester/src/index.ts')
-          : path.resolve(__dirname, '.submodules/Scroll-Algo-Tester/src/index.ts'),
       },
     },
     server: {

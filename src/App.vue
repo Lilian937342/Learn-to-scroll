@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {onBeforeUnmount, onMounted, ref} from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterView, useRouter } from 'vue-router';
-import {initSample} from "@/services/sandbox.ts";
-import {useScroller} from "@/composables/useScroller.ts";
-import * as clearCache from "capacitor-clear-cache";
+import { useScroller } from '@/composables/useScroller';
+import { initSample } from '@/services/sandbox';
+
 const router = useRouter();
 const transitionName = ref<'nav-forward' | 'nav-back'>('nav-forward');
 
@@ -13,17 +13,24 @@ const unregisterGuard = router.beforeResolve((to, from) => {
   transitionName.value = toDepth >= fromDepth ? 'nav-forward' : 'nav-back';
 });
 
-const algoState = useScroller()
-onMounted(()=> {
-  initSample().then(()=> {
-    void algoState.initSubjects().catch((error) => {
-      console.error('Failed to initialize subjects', error);
-    })
-  })
-  clearCache.ClearCache.clear().then(()=> {
-    console.log("CLEARED")
-  })
-})
+const scroller = useScroller();
+
+onMounted(() => {
+  void (async () => {
+    try {
+      await initSample();
+    } catch (error) {
+      console.error('Failed to sync sample deck:', error);
+    }
+
+    try {
+      await scroller.initSubjects();
+    } catch (error) {
+      console.error('Failed to initialize subjects:', error);
+    }
+  })();
+});
+
 onBeforeUnmount(() => {
   unregisterGuard();
 });

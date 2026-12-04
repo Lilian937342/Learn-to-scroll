@@ -2,17 +2,16 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw } from 'lucide-vue-next';
-import { useInfiniteDeck } from '@/composables/useInfiniteDeck';
+import { useScroller } from '@/composables/useScroller';
 import { useSettings, type SwipeSensitivity } from '@/composables/useSettings';
-import { useSubjects } from '@/composables/useSubjects';
 import { getDatabaseStatus } from '@/db/client';
 import { getPlatformLabel, isNativeApp } from '@/services/capacitor';
 import { navigateBack } from '@/services/navigation';
 import { DIRECTION_CONFIG, DIRECTIONS, type SwipeDirection } from '@/types/card';
 
 const router = useRouter();
-const deck = useInfiniteDeck();
-const subjectsState = useSubjects();
+const scroller = useScroller();
+const activeWorkerCount = computed(() => Object.keys(scroller.workers.value).length);
 const {
   settings,
   swipeThresholdPx,
@@ -281,17 +280,17 @@ onBeforeUnmount(() => {
             <div class="min-w-0">
               <p class="text-sm font-medium text-[#141413]">Current card pile</p>
               <p class="mt-0.5 text-xs text-[#63635E] tabular-nums">
-                {{ deck.totalSorted.value }} sorted · {{ deck.queueLength.value }} buffered
+                {{ scroller.totalSorted.value }} sorted · {{ scroller.queueLength.value }} queued
               </p>
             </div>
             <button
               type="button"
-              :disabled="deck.totalSorted.value === 0"
+              :disabled="scroller.totalSorted.value === 0"
               class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-white px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F7F7F5] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
-              @click="deck.resetDeck()"
+              @click="scroller.resetHistory()"
             >
               <RotateCcw class="h-3.5 w-3.5" />
-              <span>Reset deck</span>
+              <span>Clear piles</span>
             </button>
           </div>
 
@@ -303,15 +302,14 @@ onBeforeUnmount(() => {
                   ? 'Drizzle · @capacitor-community/sqlite'
                   : 'Drizzle · SQLite (Web)'
               }}
-              · {{ deck.totalStoredCards.value }} rows
             </span>
           </div>
 
           <div class="flex items-center justify-between gap-4 px-5 py-4 text-sm">
             <span class="text-[#52524E]">Algorithm runtime</span>
             <span class="font-mono text-xs text-[#141413] tabular-nums">
-              Web Worker · Drizzle .toSQL() RPC · {{ subjectsState.subjects.value.length }}
-              {{ subjectsState.subjects.value.length === 1 ? 'subject' : 'subjects' }}
+              Blob Web Worker · requestId RPC · {{ activeWorkerCount }}
+              {{ activeWorkerCount === 1 ? 'worker' : 'workers' }}
             </span>
           </div>
 

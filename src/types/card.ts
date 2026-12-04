@@ -1,5 +1,3 @@
-import type { MiniAppDescriptor } from '@/services/miniAppResolver';
-
 export type SwipeDirection = 'up' | 'right' | 'down' | 'left';
 
 export interface DeckCard {
@@ -13,7 +11,6 @@ export interface DeckCard {
   imageUrl?: string;
   imageAlt?: string;
   accentTone: string;
-  miniApp?: MiniAppDescriptor;
   bridgeSummary?: string;
   subjectId?: string;
   subjectName?: string;
