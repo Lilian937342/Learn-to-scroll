@@ -1,10 +1,10 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import {
-  buildDevDataUrl,
+  buildDataBaseUrl,
+  ensureDataServiceWorkerReady,
   normalizeDataRelativePath,
-  syncDevDataDirectory,
-} from '@/services/devDataBridge';
+} from '@/services/dataServiceWorker';
 
 export interface IframeRoot {
   directory: Directory;
@@ -128,7 +128,7 @@ function extractLocalRefs(
  * Resolves the `<base href>` URL used by card iframes to load media assets (images, audio,
  * fonts, or script-fetched files) without scanning HTML/JS source code.
  * - Native mobile: Capacitor's local file bridge (`Capacitor.convertFileSrc`).
- * - Browser dev: local Express `/__data__/` endpoint mirroring `Directory.Data`.
+ * - Browser web: `/sw-data.js` Service Worker reading directly from Capacitor's IndexedDB (`Directory.Data`).
  */
 export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
   const basePath = normalizeDataRelativePath(root.path);
@@ -143,8 +143,8 @@ export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
     return ensureTrailingSlash(Capacitor.convertFileSrc(uri.uri));
   }
 
-  await syncDevDataDirectory(root.directory, mediaPath);
-  return buildDevDataUrl(mediaPath, true);
+  await ensureDataServiceWorkerReady();
+  return buildDataBaseUrl(mediaPath, true);
 }
 
 /**

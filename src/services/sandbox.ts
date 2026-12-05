@@ -2,7 +2,6 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { eq } from 'drizzle-orm';
 import { db, initDatabase } from '@/db/client';
 import { subjectsTable } from '@/db/schema';
-import { deleteDevDataPath, syncDevDataFile } from '@/services/devDataBridge';
 import { getSqlJs } from '@/services/localDatabase';
 
 const DEV_LAN_SERVER_URL = 'http://192.168.0.45:8081/';
@@ -47,12 +46,11 @@ async function copyFromServer(
   if (!response.ok) return false;
   // Clear directory
   const listing = await Filesystem.readdir({ directory, path }).catch(() => ({ files: [] }));
-  await Promise.all([
-    ...listing.files.map((entry) =>
+  await Promise.all(
+    listing.files.map((entry) =>
       Filesystem.deleteFile({ directory, path: `${path}${entry.name}` }).catch(() => {}),
     ),
-    directory === Directory.Data ? deleteDevDataPath(path) : Promise.resolve(),
-  ]);
+  );
 
   const html = await response.text();
   const hrefs = html.matchAll(/href="([^"]+)"/g);
@@ -85,27 +83,21 @@ async function copyFromServer(
       const targetPath = `${path}${file.path}`;
       if (/\.(sqlite|sqlite3|db|png|jpg|jpeg|webp|gif|mp3|ogg|wav|woff2)$/i.test(file.path)) {
         const bytes = new Uint8Array(await fileResponse.arrayBuffer());
-        await Promise.all([
-          Filesystem.writeFile({
-            directory,
-            path: targetPath,
-            data: encodeBase64(bytes),
-            recursive: true,
-          }),
-          directory === Directory.Data ? syncDevDataFile(targetPath, bytes) : Promise.resolve(),
-        ]);
+        await Filesystem.writeFile({
+          directory,
+          path: targetPath,
+          data: encodeBase64(bytes),
+          recursive: true,
+        });
       } else {
         const text = await fileResponse.text();
-        await Promise.all([
-          Filesystem.writeFile({
-            directory,
-            path: targetPath,
-            data: text,
-            recursive: true,
-            encoding: Encoding.UTF8,
-          }),
-          directory === Directory.Data ? syncDevDataFile(targetPath, text) : Promise.resolve(),
-        ]);
+        await Filesystem.writeFile({
+          directory,
+          path: targetPath,
+          data: text,
+          recursive: true,
+          encoding: Encoding.UTF8,
+        });
       }
     }),
   );
@@ -475,7 +467,6 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
       recursive: true,
       encoding: Encoding.UTF8,
     }),
-    syncDevDataFile(`${root}/media/badge.svg`, sampleBadgeSvg),
   ]);
 }
 

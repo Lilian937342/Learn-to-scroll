@@ -11,6 +11,7 @@ import {
 } from 'lucide-vue-next';
 import type { CardBridge } from '@/composables/useScroller';
 import { useSettings } from '@/composables/useSettings';
+import { createIframeEntryUrl, type IframeEntryHandle } from '@/services/dataServiceWorker';
 import { generateBlob } from '@/services/iframeLoader';
 import type { SwipeDirection } from '@/types/card';
 
@@ -35,17 +36,20 @@ const props = withDefaults(
 const { getDirectionMeta } = useSettings();
 
 const iframeUrl = ref<string | null>(null);
+const iframeSandbox = ref<string>('allow-scripts allow-forms');
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 const loading = ref(false);
 const loadError = ref<string | null>(null);
 
 let loadToken = 0;
+let currentHandle: IframeEntryHandle | null = null;
 
 function revokeCurrentUrl() {
-  if (iframeUrl.value) {
-    URL.revokeObjectURL(iframeUrl.value);
-    iframeUrl.value = null;
+  if (currentHandle) {
+    currentHandle.revoke();
+    currentHandle = null;
   }
+  iframeUrl.value = null;
 }
 
 async function loadCardBlob() {
@@ -68,7 +72,15 @@ async function loadCardBlob() {
     });
 
     if (currentToken !== loadToken) return;
-    iframeUrl.value = URL.createObjectURL(blob);
+    const handle = await createIframeEntryUrl(blob);
+    if (currentToken !== loadToken) {
+      handle.revoke();
+      return;
+    }
+
+    currentHandle = handle;
+    iframeSandbox.value = handle.sandbox;
+    iframeUrl.value = handle.url;
   } catch (err) {
     if (currentToken !== loadToken) return;
     loadError.value =
@@ -158,7 +170,7 @@ const directionIcon = computed(() => {
         ref="iframeRef"
         :src="iframeUrl"
         :title="`${card.title} card`"
-        sandbox="allow-scripts allow-forms"
+        :sandbox="iframeSandbox"
         class="h-full w-full border-0 bg-white"
         :class="isTop && !isDragging ? 'pointer-events-auto' : 'pointer-events-none'"
         @load="handleIframeLoad"
