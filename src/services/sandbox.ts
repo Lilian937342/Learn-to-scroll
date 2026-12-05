@@ -2,6 +2,7 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { eq } from 'drizzle-orm';
 import { db, initDatabase } from '@/db/client';
 import { subjectsTable } from '@/db/schema';
+import { deleteDevDataPath, syncDevDataFile } from '@/services/devDataBridge';
 import { getSqlJs } from '@/services/localDatabase';
 
 const DEV_LAN_SERVER_URL = 'http://192.168.0.45:8081/';
@@ -46,11 +47,12 @@ async function copyFromServer(
   if (!response.ok) return false;
   // Clear directory
   const listing = await Filesystem.readdir({ directory, path }).catch(() => ({ files: [] }));
-  await Promise.all(
-    listing.files.map((entry) =>
+  await Promise.all([
+    ...listing.files.map((entry) =>
       Filesystem.deleteFile({ directory, path: `${path}${entry.name}` }).catch(() => {}),
     ),
-  );
+    directory === Directory.Data ? deleteDevDataPath(path) : Promise.resolve(),
+  ]);
 
   const html = await response.text();
   const hrefs = html.matchAll(/href="([^"]+)"/g);
@@ -63,7 +65,7 @@ async function copyFromServer(
     if (!cleaned || cleaned.includes('..')) continue;
 
     const linkUrl = new URL(cleaned, url).toString();
-    if (/\.(js|sqlite|sqlite3|db|html|ts|css|json|svg|png|jpg|webp|gif)$/i.test(cleaned)) {
+    if (/\.(js|sqlite|sqlite3|db|html|ts|css|json|svg|png|jpg|jpeg|webp|gif|mp3|ogg|wav|woff2)$/i.test(cleaned)) {
       entries.push({ type: 'file', url: linkUrl, path: cleaned });
     } else if (cleaned.endsWith('/')) {
       entries.push({ type: 'dir', url: linkUrl, path: cleaned });
@@ -80,23 +82,30 @@ async function copyFromServer(
       if (!fileResponse.ok) {
         throw new Error(`Failed to fetch ${file.url}: ${fileResponse.status}`);
       }
-      console.log("Try file", file.path, /\.(sqlite|sqlite3|db|png|jpg|webp|gif)$/i.test(file.path) )
-      if (/\.(sqlite|sqlite3|db|png|jpg|webp|gif)$/i.test(file.path)) {
+      const targetPath = `${path}${file.path}`;
+      if (/\.(sqlite|sqlite3|db|png|jpg|jpeg|webp|gif|mp3|ogg|wav|woff2)$/i.test(file.path)) {
         const bytes = new Uint8Array(await fileResponse.arrayBuffer());
-        await Filesystem.writeFile({
-          directory,
-          path: `${path}${file.path}`,
-          data: encodeBase64(bytes),
-          recursive: true,
-        });
+        await Promise.all([
+          Filesystem.writeFile({
+            directory,
+            path: targetPath,
+            data: encodeBase64(bytes),
+            recursive: true,
+          }),
+          directory === Directory.Data ? syncDevDataFile(targetPath, bytes) : Promise.resolve(),
+        ]);
       } else {
-        await Filesystem.writeFile({
-          directory,
-          path: `${path}${file.path}`,
-          data: await fileResponse.text(),
-          recursive: true,
-          encoding: Encoding.UTF8,
-        });
+        const text = await fileResponse.text();
+        await Promise.all([
+          Filesystem.writeFile({
+            directory,
+            path: targetPath,
+            data: text,
+            recursive: true,
+            encoding: Encoding.UTF8,
+          }),
+          directory === Directory.Data ? syncDevDataFile(targetPath, text) : Promise.resolve(),
+        ]);
       }
     }),
   );
@@ -217,12 +226,16 @@ const BUILTIN_CARD_HTML = `<!doctype html>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="./" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <main class="card">
       <header class="top">
-        <span id="category" class="meta">Loading…</span>
+        <span class="brand">
+          <img src="badge.svg" alt="" width="16" height="16" class="badge" />
+          <span id="category" class="meta">Loading…</span>
+        </span>
         <span id="reps" class="meta mono"></span>
       </header>
       <section class="body">
@@ -270,6 +283,17 @@ html, body {
   gap: 12px;
   font-size: 12px;
   color: #63635e;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.badge {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: block;
 }
 .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
 .body {
@@ -391,15 +415,23 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
   const dbBytes = sampleDb.export();
   sampleDb.close();
 
-  try {
-    await Filesystem.mkdir({
+  const sampleBadgeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <rect width="24" height="24" rx="6" fill="#141413"/>
+  <path d="M7 12.5L10.2 15.7L17.2 8.7" stroke="#F7F7F5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+  await Promise.all([
+    Filesystem.mkdir({
       directory: Directory.Data,
       path: `${root}/card-app`,
       recursive: true,
-    });
-  } catch {
-    // Directory already exists
-  }
+    }).catch(() => {}),
+    Filesystem.mkdir({
+      directory: Directory.Data,
+      path: `${root}/media`,
+      recursive: true,
+    }).catch(() => {}),
+  ]);
 
   await Promise.all([
     Filesystem.writeFile({
@@ -436,6 +468,14 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
       recursive: true,
       encoding: Encoding.UTF8,
     }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/media/badge.svg`,
+      data: sampleBadgeSvg,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    syncDevDataFile(`${root}/media/badge.svg`, sampleBadgeSvg),
   ]);
 }
 

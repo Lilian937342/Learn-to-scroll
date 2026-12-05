@@ -1,33 +1,14 @@
+import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import {Capacitor} from "@capacitor/core";
+import {
+  buildDevDataUrl,
+  normalizeDataRelativePath,
+  syncDevDataDirectory,
+} from '@/services/devDataBridge';
 
 export interface IframeRoot {
   directory: Directory;
   path: string;
-}
-
-const MIME_TYPES: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  webp: 'image/webp',
-  gif: 'image/gif',
-  svg: 'image/svg+xml',
-  ico: 'image/x-icon',
-  woff2: 'font/woff2',
-  woff: 'font/woff',
-  mp3: 'audio/mpeg',
-  ogg: 'audio/ogg',
-  wav: 'audio/wav',
-};
-
-function normalizeDirPath(rawPath: string): string {
-  return rawPath
-    .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-    .split('/')
-    .filter((segment) => segment && segment !== '.' && segment !== '..')
-    .join('/');
 }
 
 /**
@@ -47,7 +28,6 @@ function resolveConfinedPath(baseDir: string, relativeRef: string): string | nul
   for (const part of relParts) {
     if (part === '.') continue;
     if (part === '..') {
-      // Never allow escaping above baseDir
       if (stack.length <= baseParts.length) return null;
       stack.pop();
     } else {
@@ -62,9 +42,31 @@ function resolveConfinedPath(baseDir: string, relativeRef: string): string | nul
   return resolved || null;
 }
 
-function guessMimeType(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase() ?? '';
-  return MIME_TYPES[ext] ?? 'application/octet-stream';
+function ensureTrailingSlash(url: string): string {
+  return url.endsWith('/') ? url : `${url}/`;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function injectBaseTag(html: string, baseUrl: string): string {
+  const baseTag = `<base href="${escapeHtmlAttr(ensureTrailingSlash(baseUrl))}">`;
+
+  if (/<base\b[^>]*>/i.test(html)) {
+    return html.replace(/<base\b[^>]*>/i, () => baseTag);
+  }
+
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (match) => `${match}\n    ${baseTag}`);
+  }
+
+  return `${baseTag}\n${html}`;
 }
 
 async function readUtf8File(directory: Directory, path: string): Promise<string> {
@@ -74,27 +76,6 @@ async function readUtf8File(directory: Directory, path: string): Promise<string>
     encoding: Encoding.UTF8,
   });
   return result.data instanceof Blob ? await result.data.text() : result.data;
-}
-
-async function readBinaryDataUrl(directory: Directory, path: string): Promise<string> {
-  const result = await Filesystem.readFile({ directory, path });
-  const mime = guessMimeType(path);
-
-  if (result.data instanceof Blob) {
-    const buffer = await result.data.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-    }
-    return `data:${mime};base64,${btoa(binary)}`;
-  }
-
-  const cleaned = result.data.includes(',')
-    ? result.data.slice(result.data.indexOf(',') + 1)
-    : result.data;
-  return `data:${mime};base64,${cleaned}`;
 }
 
 async function readEntryHtml(directory: Directory, basePath: string): Promise<string> {
@@ -108,7 +89,7 @@ async function readEntryHtml(directory: Directory, basePath: string): Promise<st
       return readUtf8File(directory, `${basePath}/${preferred}`);
     }
   } catch {
-    // Fall back to direct read attempts when readdir isn't supported or folder check differs.
+    // Fall back to direct read attempts when readdir isn't supported
   }
 
   for (const filename of candidates) {
@@ -144,30 +125,47 @@ function extractLocalRefs(
 }
 
 /**
- * Loads a local multi-file webapp (`app.html` or `index.html` plus local CSS, JS, and images)
- * from Capacitor Filesystem in parallel (`Promise.all`) and bundles it into an HTML `Blob`
- * safe to mount in a sandboxed iframe without hitting Capacitor's `frame-ancestors 'none'` CSP.
+ * Resolves the `<base href>` URL used by card iframes to load media assets (images, audio,
+ * fonts, or script-fetched files) without scanning HTML/JS source code.
+ * - Native mobile: Capacitor's local file bridge (`Capacitor.convertFileSrc`).
+ * - Browser dev: local Express `/__data__/` endpoint mirroring `Directory.Data`.
+ */
+export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
+  const basePath = normalizeDataRelativePath(root.path);
+  const parentDir = basePath.split('/').slice(0, -1).join('/');
+  const mediaPath = parentDir ? `${parentDir}/media` : 'media';
+
+  if (Capacitor.isNativePlatform()) {
+    const uri = await Filesystem.getUri({
+      directory: root.directory,
+      path: mediaPath,
+    });
+    return ensureTrailingSlash(Capacitor.convertFileSrc(uri.uri));
+  }
+
+  await syncDevDataDirectory(root.directory, mediaPath);
+  return buildDevDataUrl(mediaPath, true);
+}
+
+/**
+ * Loads a local card webapp (`app.html` or `index.html` plus local CSS and JS)
+ * from Capacitor Filesystem in parallel (`Promise.all`), injects a `<base href="...">`
+ * pointing to the subject's media folder, and returns an HTML `Blob` safe to mount
+ * inside a sandboxed iframe.
  */
 export async function generateBlob(root: IframeRoot): Promise<Blob> {
-  const basePath = normalizeDirPath(root.path);
-  console.log("IFRAM BASE", basePath)
-  const baseUrlPath = basePath.split("/").slice(0, -1).join("/") + "/media"
-  const uri = await Filesystem.getUri({
-    directory: root.directory,
-    path: baseUrlPath
-  })
-  let baseUrl = Capacitor.convertFileSrc(uri.uri)
-  if(!Capacitor.isNativePlatform()) {
-    baseUrl = "http://192.168.0.45:3005/__data__/" + baseUrlPath
-  }
-  console.log("IFRAM BASE URL", baseUrl)
-
+  const basePath = normalizeDataRelativePath(root.path);
   if (!basePath) {
     throw new Error('Cannot generate iframe blob: empty webapp path.');
   }
 
-  let html = await readEntryHtml(root.directory, basePath);
-  html = html.replace(/<base\b[^>]*>/i, `<base href="${baseUrl}">`);
+  const [baseUrl, rawHtml] = await Promise.all([
+    resolveIframeBaseUrl(root),
+    readEntryHtml(root.directory, basePath),
+  ]);
+
+  let html = injectBaseTag(rawHtml, baseUrl);
+
   // Match both attribute orderings for <link rel="stylesheet" href="...">
   const styleRefs = [
     ...extractLocalRefs(
@@ -191,53 +189,24 @@ export async function generateBlob(root: IframeRoot): Promise<Blob> {
     2,
   );
 
-  const imgMatches = Array.from(
-    html.matchAll(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>)/gi),
-  )
-    .map((match) => ({
-      fullMatch: match[0],
-      prefix: match[1],
-      suffix: match[3],
-      path: resolveConfinedPath(basePath, match[2]),
-    }))
-    .filter(
-      (item): item is { fullMatch: string; prefix: string; suffix: string; path: string } =>
-        item.path !== null,
-    );
-
-  // Deduplicate file reads and execute them in parallel with Promise.all
+  // Deduplicate CSS/JS reads and load them in parallel
   const uniqueTextPaths = Array.from(
     new Set([...styleRefs.map((s) => s.path), ...scriptRefs.map((s) => s.path)]),
   );
-  const uniqueImgPaths = Array.from(new Set(imgMatches.map((i) => i.path)));
 
-  const [textEntries, /*imgEntries*/] = await Promise.all([
-    Promise.all(
-      uniqueTextPaths.map(async (path) => {
-        try {
-          const content = await readUtf8File(root.directory, path);
-          return [path, content] as const;
-        } catch (error) {
-          console.warn(`[iframeLoader] Failed to inline text asset "${path}":`, error);
-          return [path, null] as const;
-        }
-      }),
-    ),
-    // Promise.all(
-    //   uniqueImgPaths.map(async (path) => {
-    //     try {
-    //       const dataUrl = await readBinaryDataUrl(root.directory, path);
-    //       return [path, dataUrl] as const;
-    //     } catch (error) {
-    //       console.warn(`[iframeLoader] Failed to inline image asset "${path}":`, error);
-    //       return [path, null] as const;
-    //     }
-    //   }),
-    // ),
-  ]);
+  const textEntries = await Promise.all(
+    uniqueTextPaths.map(async (path) => {
+      try {
+        const content = await readUtf8File(root.directory, path);
+        return [path, content] as const;
+      } catch (error) {
+        console.warn(`[iframeLoader] Failed to inline text asset "${path}":`, error);
+        return [path, null] as const;
+      }
+    }),
+  );
 
   const textByPath = new Map<string, string | null>(textEntries);
-  // const imgByPath = new Map<string, string | null>(imgEntries);
 
   for (const style of styleRefs) {
     const css = textByPath.get(style.path);
@@ -257,22 +226,5 @@ export async function generateBlob(root: IframeRoot): Promise<Blob> {
     }
   }
 
-  // for (const img of imgMatches) {
-  //   const dataUrl = imgByPath.get(img.path);
-  //   if (typeof dataUrl === 'string') {
-  //     // html = html.replace(img.fullMatch, () => `${img.prefix}${dataUrl}${img.suffix}`);
-  //   }
-  // }
-  html = html.replace("<head>", `<head>
-    <style>
-       :root {
-        --background: blue;
-       }
-    
-    
-</style>
-
-
-`);
   return new Blob([html], { type: 'text/html;charset=utf-8' });
 }
