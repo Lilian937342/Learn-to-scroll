@@ -4,7 +4,7 @@ import { db, initDatabase } from '@/db/client';
 import { subjectsTable } from '@/db/schema';
 import { getSqlJs } from '@/services/localDatabase';
 
-const DEV_LAN_SERVER_URL = 'http://10.70.182.55:8081/';
+const DEV_LAN_SERVER_URL = 'http://192.168.0.45:8081/';
 const FETCH_TIMEOUT_MS = 1800;
 
 interface DiscoveredEntry {
@@ -44,6 +44,13 @@ async function copyFromServer(
   }
 
   if (!response.ok) return false;
+  // Clear directory
+  const listing = await Filesystem.readdir({ directory, path }).catch(() => ({ files: [] }));
+  await Promise.all(
+    listing.files.map((entry) =>
+      Filesystem.deleteFile({ directory, path: `${path}${entry.name}` }).catch(() => {}),
+    ),
+  );
 
   const html = await response.text();
   const hrefs = html.matchAll(/href="([^"]+)"/g);
@@ -56,7 +63,7 @@ async function copyFromServer(
     if (!cleaned || cleaned.includes('..')) continue;
 
     const linkUrl = new URL(cleaned, url).toString();
-    if (/\.(js|sqlite|sqlite3|db|html|ts|css|json|svg|png|jpg|webp)$/i.test(cleaned)) {
+    if (/\.(js|sqlite|sqlite3|db|html|ts|css|json|svg|png|jpg|webp|gif)$/i.test(cleaned)) {
       entries.push({ type: 'file', url: linkUrl, path: cleaned });
     } else if (cleaned.endsWith('/')) {
       entries.push({ type: 'dir', url: linkUrl, path: cleaned });
@@ -73,8 +80,8 @@ async function copyFromServer(
       if (!fileResponse.ok) {
         throw new Error(`Failed to fetch ${file.url}: ${fileResponse.status}`);
       }
-
-      if (/\.(sqlite|sqlite3|db|png|jpg|webp)$/i.test(file.path)) {
+      console.log("Try file", file.path, /\.(sqlite|sqlite3|db|png|jpg|webp|gif)$/i.test(file.path) )
+      if (/\.(sqlite|sqlite3|db|png|jpg|webp|gif)$/i.test(file.path)) {
         const bytes = new Uint8Array(await fileResponse.arrayBuffer());
         await Filesystem.writeFile({
           directory,
@@ -96,9 +103,10 @@ async function copyFromServer(
 
   // Recurse into subdirectories in parallel
   await Promise.all(
-    dirEntries.map((dir) =>
-      copyFromServer({ directory, path: `${path}${dir.path}` }, dir.url),
-    ),
+    dirEntries.map((dir) =>{
+      console.log("Try dir", dir)
+      return copyFromServer({ directory, path: `${path}${dir.path}` }, dir.url);
+    }),
   );
 
   return true;

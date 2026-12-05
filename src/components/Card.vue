@@ -134,7 +134,7 @@ const directionIcon = computed(() => {
         : 'border-[#EAEAE5]'
     "
   >
-    <div class="relative flex flex-1 overflow-hidden bg-white">
+    <div class="relative flex flex-1 overflow-hidden bg-white p-3">
       <div
         v-if="loadError"
         class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"

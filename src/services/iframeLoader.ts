@@ -1,4 +1,5 @@
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import {Capacitor} from "@capacitor/core";
 
 export interface IframeRoot {
   directory: Directory;
@@ -149,12 +150,24 @@ function extractLocalRefs(
  */
 export async function generateBlob(root: IframeRoot): Promise<Blob> {
   const basePath = normalizeDirPath(root.path);
+  console.log("IFRAM BASE", basePath)
+  const baseUrlPath = basePath.split("/").slice(0, -1).join("/") + "/media"
+  const uri = await Filesystem.getUri({
+    directory: root.directory,
+    path: baseUrlPath
+  })
+  let baseUrl = Capacitor.convertFileSrc(uri.uri)
+  if(!Capacitor.isNativePlatform()) {
+    baseUrl = "http://192.168.0.45:3005/__data__/" + baseUrlPath
+  }
+  console.log("IFRAM BASE URL", baseUrl)
+
   if (!basePath) {
     throw new Error('Cannot generate iframe blob: empty webapp path.');
   }
 
   let html = await readEntryHtml(root.directory, basePath);
-
+  html = html.replace(/<base\b[^>]*>/i, `<base href="${baseUrl}">`);
   // Match both attribute orderings for <link rel="stylesheet" href="...">
   const styleRefs = [
     ...extractLocalRefs(
@@ -198,7 +211,7 @@ export async function generateBlob(root: IframeRoot): Promise<Blob> {
   );
   const uniqueImgPaths = Array.from(new Set(imgMatches.map((i) => i.path)));
 
-  const [textEntries, imgEntries] = await Promise.all([
+  const [textEntries, /*imgEntries*/] = await Promise.all([
     Promise.all(
       uniqueTextPaths.map(async (path) => {
         try {
@@ -210,21 +223,21 @@ export async function generateBlob(root: IframeRoot): Promise<Blob> {
         }
       }),
     ),
-    Promise.all(
-      uniqueImgPaths.map(async (path) => {
-        try {
-          const dataUrl = await readBinaryDataUrl(root.directory, path);
-          return [path, dataUrl] as const;
-        } catch (error) {
-          console.warn(`[iframeLoader] Failed to inline image asset "${path}":`, error);
-          return [path, null] as const;
-        }
-      }),
-    ),
+    // Promise.all(
+    //   uniqueImgPaths.map(async (path) => {
+    //     try {
+    //       const dataUrl = await readBinaryDataUrl(root.directory, path);
+    //       return [path, dataUrl] as const;
+    //     } catch (error) {
+    //       console.warn(`[iframeLoader] Failed to inline image asset "${path}":`, error);
+    //       return [path, null] as const;
+    //     }
+    //   }),
+    // ),
   ]);
 
   const textByPath = new Map<string, string | null>(textEntries);
-  const imgByPath = new Map<string, string | null>(imgEntries);
+  // const imgByPath = new Map<string, string | null>(imgEntries);
 
   for (const style of styleRefs) {
     const css = textByPath.get(style.path);
@@ -244,12 +257,22 @@ export async function generateBlob(root: IframeRoot): Promise<Blob> {
     }
   }
 
-  for (const img of imgMatches) {
-    const dataUrl = imgByPath.get(img.path);
-    if (typeof dataUrl === 'string') {
-      html = html.replace(img.fullMatch, () => `${img.prefix}${dataUrl}${img.suffix}`);
-    }
-  }
+  // for (const img of imgMatches) {
+  //   const dataUrl = imgByPath.get(img.path);
+  //   if (typeof dataUrl === 'string') {
+  //     // html = html.replace(img.fullMatch, () => `${img.prefix}${dataUrl}${img.suffix}`);
+  //   }
+  // }
+  html = html.replace("<head>", `<head>
+    <style>
+       :root {
+        --background: blue;
+       }
+    
+    
+</style>
 
+
+`);
   return new Blob([html], { type: 'text/html;charset=utf-8' });
 }
