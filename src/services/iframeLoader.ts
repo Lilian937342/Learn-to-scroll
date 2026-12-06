@@ -79,16 +79,19 @@ async function readUtf8File(directory: Directory, path: string): Promise<string>
 }
 
 async function readEntryHtml(directory: Directory, basePath: string): Promise<string> {
-  const candidates = ['app.html', 'index.html'];
+  const candidates = ['app.html', 'index.html', "front.html"];
 
   try {
     const listing = await Filesystem.readdir({ directory, path: basePath });
+    console.log("Listing", listing)
     const fileNames = new Set(listing.files.map((entry) => entry.name));
     const preferred = candidates.find((name) => fileNames.has(name));
     if (preferred) {
       return readUtf8File(directory, `${basePath}/${preferred}`);
     }
   } catch {
+    console.log("Failed to read directory", basePath)
+
     // Fall back to direct read attempts when readdir isn't supported
   }
 
@@ -132,7 +135,12 @@ function extractLocalRefs(
  */
 export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
   const basePath = normalizeDataRelativePath(root.path);
-  const parentDir = basePath.split('/').slice(0, -1).join('/');
+  // const parentDir = basePath.split('/').slice(0, -1).join('/');
+  const parentDir = root.path.match(/subjects\/([A-Za-z0-9_-]+)/gi);
+  console.log(root.path, parentDir)
+  if(!parentDir) {
+    throw new Error(`Cannot resolve iframe base URL: invalid webapp path "${root.path}".`);
+  }
   const mediaPath = parentDir ? `${parentDir}/media` : 'media';
 
   if (Capacitor.isNativePlatform()) {
@@ -140,6 +148,7 @@ export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
       directory: root.directory,
       path: mediaPath,
     });
+    console.log("Media URI", Capacitor.convertFileSrc(uri.uri))
     return ensureTrailingSlash(Capacitor.convertFileSrc(uri.uri));
   }
 

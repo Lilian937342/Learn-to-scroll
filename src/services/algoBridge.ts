@@ -351,7 +351,7 @@ export class AlgorithmBridge {
         return;
       }
 
-      case 'state':
+      case 'state"':
       case 'state:update':
       case 'updateState': {
         const nextState = isPlainRecord(payload.state) ? payload.state : payload;

@@ -128,9 +128,7 @@ onBeforeUnmount(() => {
     >
       <div class="mx-auto flex h-14 w-full max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-8">
         <!-- Zone 1: Clean single-line wordmark -->
-        <span class="font-display text-lg font-bold tracking-[-0.02em] text-[#141413] whitespace-nowrap shrink-0">
-          Quadsort
-        </span>
+
 
         <!-- Zone 2: Quiet inline progress summary on desktop -->
         <div class="hidden items-center gap-2 text-xs text-[#63635E] md:flex">
@@ -162,17 +160,6 @@ onBeforeUnmount(() => {
             <span>Undo</span>
           </button>
 
-          <button
-            type="button"
-            class="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#141413] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] lg:hidden whitespace-nowrap shrink-0 cursor-pointer"
-            @click="mobileSheetOpen = true"
-          >
-            <Layers class="h-4 w-4" />
-            <span>Piles</span>
-            <span class="font-mono text-[11px] opacity-80 tabular-nums">
-              {{ scroller.totalSorted.value }}
-            </span>
-          </button>
 
           <RouterLink
             :to="{ name: 'decks' }"

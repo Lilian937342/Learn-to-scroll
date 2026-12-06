@@ -45,12 +45,13 @@ async function copyFromServer(
 
   if (!response.ok) return false;
   // Clear directory
+  try{
   const listing = await Filesystem.readdir({ directory, path }).catch(() => ({ files: [] }));
   await Promise.all(
     listing.files.map((entry) =>
       Filesystem.deleteFile({ directory, path: `${path}${entry.name}` }).catch(() => {}),
     ),
-  );
+  );} catch(e){}
 
   const html = await response.text();
   const hrefs = html.matchAll(/href="([^"]+)"/g);
@@ -72,14 +73,15 @@ async function copyFromServer(
 
   const fileEntries = entries.filter((e) => e.type === 'file');
   const dirEntries = entries.filter((e) => e.type === 'dir');
-
+  console.log("Fetching", fileEntries.length, "files and", dirEntries.length, "directories from", url)
   // Download files in parallel
   await Promise.all(
-    fileEntries.map(async (file) => {
-      const fileResponse = await fetchWithTimeout(file.url, 5000);
+    fileEntries.map(async (file,i) => {
+      const fileResponse = await fetchWithTimeout(file.url, 50000);
       if (!fileResponse.ok) {
-        throw new Error(`Failed to fetch ${file.url}: ${fileResponse.status}`);
+        throw new Error(`Failed to fetch ${file.url} (${i}): ${fileResponse.status}`);
       }
+      console.log("Preparing", file.path, "from", file.url)
       const targetPath = `${path}${file.path}`;
       if (/\.(sqlite|sqlite3|db|png|jpg|jpeg|webp|gif|mp3|ogg|wav|woff2)$/i.test(file.path)) {
         const bytes = new Uint8Array(await fileResponse.arrayBuffer());
@@ -99,13 +101,15 @@ async function copyFromServer(
           encoding: Encoding.UTF8,
         });
       }
+      console.log(`Copied ${file.path} from server to ${targetPath} (${i + 1}/${fileEntries.length})`);
     }),
   );
 
   // Recurse into subdirectories in parallel
   await Promise.all(
-    dirEntries.map((dir) =>{
+    dirEntries.map((dir,i) =>{
       console.log("Try dir", dir)
+      // if(dir.path.includes("media")) return Promise.resolve(true)
       return copyFromServer({ directory, path: `${path}${dir.path}` }, dir.url);
     }),
   );
