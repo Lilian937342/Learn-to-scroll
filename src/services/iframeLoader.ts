@@ -11,6 +11,18 @@ export interface IframeRoot {
   path: string;
 }
 
+export interface LoadedCardBlobs {
+  mode: 'single' | 'flip';
+  front: Blob;
+  back: Blob | null;
+}
+
+interface DiscoveredEntries {
+  mode: 'single' | 'flip';
+  frontHtml: string;
+  backHtml: string | null;
+}
+
 /**
  * Resolves a relative asset reference strictly within `baseDir` (blocking path traversal
  * and external/unsafe URL schemes like `javascript:` or `http:`).
@@ -69,6 +81,51 @@ function injectBaseTag(html: string, baseUrl: string): string {
   return `${baseTag}\n${html}`;
 }
 
+/**
+ * Small helper injected into two-sided (`front.html` / `back.html`) iframes so clicking
+ * non-interactive areas inside the iframe notifies the host card to flip smoothly while
+ * preserving buttons, links, inputs, audio/video controls, and text selection.
+ */
+function buildFlipTapScript(side: 'front' | 'back'): string {
+  return `<script>
+(function(){
+  var qsCardId = null;
+  var startX = 0, startY = 0, startT = 0;
+  var INTERACTIVE = 'button,a,input,textarea,select,label,summary,audio,video,[role="button"],[contenteditable="true"],[data-no-flip]';
+  window.addEventListener('message', function(ev) {
+    var msg = ev.data;
+    if (msg && typeof msg === 'object' && msg.action === 'state' && msg.payload && msg.payload.cardId) {
+      qsCardId = msg.payload.cardId;
+    }
+  });
+  document.addEventListener('pointerdown', function(ev) {
+    startX = ev.clientX;
+    startY = ev.clientY;
+    startT = Date.now();
+  }, { passive: true });
+  document.addEventListener('click', function(ev) {
+    if (!qsCardId) return;
+    var dx = Math.abs(ev.clientX - startX);
+    var dy = Math.abs(ev.clientY - startY);
+    if (dx > 10 || dy > 10 || (startT && Date.now() - startT > 500)) return;
+    var sel = window.getSelection ? window.getSelection().toString() : '';
+    if (sel && sel.trim().length > 0) return;
+    var el = ev.target && ev.target.nodeType === 1 ? ev.target : (ev.target && ev.target.parentElement);
+    if (el && el.closest && el.closest(INTERACTIVE)) return;
+    window.parent.postMessage({ card: qsCardId, action: 'flip', payload: { side: '${side}' } }, '*');
+  });
+})();
+<\\/script>`.replace('<\\/script>', '</script>');
+}
+
+function injectFlipScript(html: string, side: 'front' | 'back'): string {
+  const snippet = buildFlipTapScript(side);
+  if (/<\/body>/i.test(html)) {
+    return html.replace(/<\/body>/i, (match) => `${snippet}\n${match}`);
+  }
+  return `${html}\n${snippet}`;
+}
+
 async function readUtf8File(directory: Directory, path: string): Promise<string> {
   const result = await Filesystem.readFile({
     directory,
@@ -78,32 +135,74 @@ async function readUtf8File(directory: Directory, path: string): Promise<string>
   return result.data instanceof Blob ? await result.data.text() : result.data;
 }
 
-async function readEntryHtml(directory: Directory, basePath: string): Promise<string> {
-  const candidates = ['app.html', 'index.html', "front.html"];
+async function tryReadUtf8File(directory: Directory, path: string): Promise<string | null> {
+  try {
+    return await readUtf8File(directory, path);
+  } catch {
+    return null;
+  }
+}
 
+async function readCardEntryHtmls(
+  directory: Directory,
+  basePath: string,
+): Promise<DiscoveredEntries> {
+  let fileNames: Set<string> | null = null;
   try {
     const listing = await Filesystem.readdir({ directory, path: basePath });
-    console.log("Listing", listing)
-    const fileNames = new Set(listing.files.map((entry) => entry.name));
-    const preferred = candidates.find((name) => fileNames.has(name));
-    if (preferred) {
-      return readUtf8File(directory, `${basePath}/${preferred}`);
-    }
+    fileNames = new Set(listing.files.map((entry) => entry.name));
   } catch {
-    console.log("Failed to read directory", basePath)
-
-    // Fall back to direct read attempts when readdir isn't supported
+    // Fall back to direct read probes when readdir is unavailable
   }
 
-  for (const filename of candidates) {
-    try {
-      return await readUtf8File(directory, `${basePath}/${filename}`);
-    } catch {
-      // Try next entry filename
+  const frontCandidates = ['front.html', 'app.html', 'index.html'];
+
+  if (fileNames) {
+    const hasBack = fileNames.has('back.html');
+    const frontFile = frontCandidates.find((name) => fileNames!.has(name));
+
+    if (!frontFile) {
+      throw new Error(
+        `No front.html, app.html, or index.html found in "${basePath}".`,
+      );
     }
+
+    if (hasBack) {
+      const [frontHtml, backHtml] = await Promise.all([
+        readUtf8File(directory, `${basePath}/${frontFile}`),
+        readUtf8File(directory, `${basePath}/back.html`),
+      ]);
+      return { mode: 'flip', frontHtml, backHtml };
+    }
+
+    const frontHtml = await readUtf8File(directory, `${basePath}/${frontFile}`);
+    return { mode: 'single', frontHtml, backHtml: null };
   }
 
-  throw new Error(`No app.html or index.html found in "${basePath}".`);
+  // Fallback direct probes in parallel
+  const [frontProbe, appProbe, indexProbe, backProbe] = await Promise.all([
+    tryReadUtf8File(directory, `${basePath}/front.html`),
+    tryReadUtf8File(directory, `${basePath}/app.html`),
+    tryReadUtf8File(directory, `${basePath}/index.html`),
+    tryReadUtf8File(directory, `${basePath}/back.html`),
+  ]);
+
+  const frontHtml = frontProbe ?? appProbe ?? indexProbe;
+  if (frontHtml === null) {
+    throw new Error(`No front.html, app.html, or index.html found in "${basePath}".`);
+  }
+
+  if (backProbe !== null) {
+    return { mode: 'flip', frontHtml, backHtml: backProbe };
+  }
+
+  return { mode: 'single', frontHtml, backHtml: null };
+}
+
+interface ExtractedRef {
+  fullMatch: string;
+  path: string;
+  extraAttrs?: string;
 }
 
 function extractLocalRefs(
@@ -111,8 +210,8 @@ function extractLocalRefs(
   basePath: string,
   regex: RegExp,
   hrefGroupIndex: number,
-): Array<{ fullMatch: string; path: string; extraAttrs?: string }> {
-  const items: Array<{ fullMatch: string; path: string; extraAttrs?: string }> = [];
+): ExtractedRef[] {
+  const items: ExtractedRef[] = [];
   for (const match of html.matchAll(regex)) {
     const ref = match[hrefGroupIndex];
     if (!ref) continue;
@@ -127,55 +226,10 @@ function extractLocalRefs(
   return items;
 }
 
-/**
- * Resolves the `<base href>` URL used by card iframes to load media assets (images, audio,
- * fonts, or script-fetched files) without scanning HTML/JS source code.
- * - Native mobile: Capacitor's local file bridge (`Capacitor.convertFileSrc`).
- * - Browser web: `/sw-data.js` Service Worker reading directly from Capacitor's IndexedDB (`Directory.Data`).
- */
-export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
-  const basePath = normalizeDataRelativePath(root.path);
-  // const parentDir = basePath.split('/').slice(0, -1).join('/');
-  const parentDir = root.path.match(/subjects\/([A-Za-z0-9_-]+)/gi);
-  console.log(root.path, parentDir)
-  if(!parentDir) {
-    throw new Error(`Cannot resolve iframe base URL: invalid webapp path "${root.path}".`);
-  }
-  const mediaPath = parentDir ? `${parentDir}/media` : 'media';
-
-  if (Capacitor.isNativePlatform()) {
-    const uri = await Filesystem.getUri({
-      directory: root.directory,
-      path: mediaPath,
-    });
-    console.log("Media URI", Capacitor.convertFileSrc(uri.uri))
-    return ensureTrailingSlash(Capacitor.convertFileSrc(uri.uri));
-  }
-
-  await ensureDataServiceWorkerReady();
-  return buildDataBaseUrl(mediaPath, true);
-}
-
-/**
- * Loads a local card webapp (`app.html` or `index.html` plus local CSS and JS)
- * from Capacitor Filesystem in parallel (`Promise.all`), injects a `<base href="...">`
- * pointing to the subject's media folder, and returns an HTML `Blob` safe to mount
- * inside a sandboxed iframe.
- */
-export async function generateBlob(root: IframeRoot): Promise<Blob> {
-  const basePath = normalizeDataRelativePath(root.path);
-  if (!basePath) {
-    throw new Error('Cannot generate iframe blob: empty webapp path.');
-  }
-
-  const [baseUrl, rawHtml] = await Promise.all([
-    resolveIframeBaseUrl(root),
-    readEntryHtml(root.directory, basePath),
-  ]);
-
-  let html = injectBaseTag(rawHtml, baseUrl);
-
-  // Match both attribute orderings for <link rel="stylesheet" href="...">
+function collectRefs(html: string, basePath: string): {
+  styleRefs: ExtractedRef[];
+  scriptRefs: ExtractedRef[];
+} {
   const styleRefs = [
     ...extractLocalRefs(
       html,
@@ -198,9 +252,92 @@ export async function generateBlob(root: IframeRoot): Promise<Blob> {
     2,
   );
 
-  // Deduplicate CSS/JS reads and load them in parallel
+  return { styleRefs, scriptRefs };
+}
+
+function applyInlinedAssets(
+  rawHtml: string,
+  baseUrl: string,
+  styleRefs: ExtractedRef[],
+  scriptRefs: ExtractedRef[],
+  textByPath: Map<string, string | null>,
+  flipSide?: 'front' | 'back',
+): Blob {
+  let html = injectBaseTag(rawHtml, baseUrl);
+
+  for (const style of styleRefs) {
+    const css = textByPath.get(style.path);
+    if (typeof css === 'string') {
+      html = html.replace(style.fullMatch, () => `<style>\n${css}\n</style>`);
+    }
+  }
+
+  for (const script of scriptRefs) {
+    const js = textByPath.get(script.path);
+    if (typeof js === 'string') {
+      const isModule = /\btype=["']module["']/i.test(script.extraAttrs ?? '');
+      const openTag = isModule ? '<script type="module">' : '<script>';
+      const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
+      html = html.replace(script.fullMatch, () => `${openTag}\n${safeJs}\n</script>`);
+    }
+  }
+
+  if (flipSide) {
+    html = injectFlipScript(html, flipSide);
+  }
+
+  return new Blob([html], { type: 'text/html;charset=utf-8' });
+}
+
+/**
+ * Resolves the `<base href>` URL used by card iframes to load media assets (images, audio,
+ * fonts, or script-fetched files) without scanning HTML/JS source code.
+ * - Native mobile: Capacitor's local file bridge (`Capacitor.convertFileSrc`).
+ * - Browser web: `/sw-data.js` Service Worker reading directly from Capacitor's IndexedDB (`Directory.Data`).
+ */
+export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
+  const basePath = normalizeDataRelativePath(root.path);
+  const parentDir = basePath.split('/').slice(0, -1).join('/');
+  const mediaPath = parentDir ? `${parentDir}/media` : 'media';
+
+  if (Capacitor.isNativePlatform()) {
+    const uri = await Filesystem.getUri({
+      directory: root.directory,
+      path: mediaPath,
+    });
+    return ensureTrailingSlash(Capacitor.convertFileSrc(uri.uri));
+  }
+
+  await ensureDataServiceWorkerReady();
+  return buildDataBaseUrl(mediaPath, true);
+}
+
+/**
+ * Loads either a single-sided card (`app.html` / `index.html` / `front.html`) or a two-sided
+ * flippable card (`front.html` + `back.html`), reading shared local CSS and JS in parallel
+ * once and injecting `<base href="...">` pointing to the subject's media folder.
+ */
+export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlobs> {
+  const basePath = normalizeDataRelativePath(root.path);
+  if (!basePath) {
+    throw new Error('Cannot generate iframe blob: empty webapp path.');
+  }
+
+  const [baseUrl, entries] = await Promise.all([
+    resolveIframeBaseUrl(root),
+    readCardEntryHtmls(root.directory, basePath),
+  ]);
+
+  const frontRefs = collectRefs(entries.frontHtml, basePath);
+  const backRefs = entries.backHtml ? collectRefs(entries.backHtml, basePath) : null;
+
   const uniqueTextPaths = Array.from(
-    new Set([...styleRefs.map((s) => s.path), ...scriptRefs.map((s) => s.path)]),
+    new Set([
+      ...frontRefs.styleRefs.map((s) => s.path),
+      ...frontRefs.scriptRefs.map((s) => s.path),
+      ...(backRefs ? backRefs.styleRefs.map((s) => s.path) : []),
+      ...(backRefs ? backRefs.scriptRefs.map((s) => s.path) : []),
+    ]),
   );
 
   const textEntries = await Promise.all(
@@ -217,23 +354,39 @@ export async function generateBlob(root: IframeRoot): Promise<Blob> {
 
   const textByPath = new Map<string, string | null>(textEntries);
 
-  for (const style of styleRefs) {
-    const css = textByPath.get(style.path);
-    if (typeof css === 'string') {
-      html = html.replace(style.fullMatch, () => `<style>\n${css}\n</style>`);
-    }
-  }
+  const isFlip = entries.mode === 'flip' && entries.backHtml !== null && backRefs !== null;
+  const front = applyInlinedAssets(
+    entries.frontHtml,
+    baseUrl,
+    frontRefs.styleRefs,
+    frontRefs.scriptRefs,
+    textByPath,
+    isFlip ? 'front' : undefined,
+  );
 
-  for (const script of scriptRefs) {
-    const js = textByPath.get(script.path);
-    if (typeof js === 'string') {
-      const isModule = /\btype=["']module["']/i.test(script.extraAttrs ?? '');
-      const openTag = isModule ? '<script type="module">' : '<script>';
-      // Prevent embedded `</script>` strings inside JS from prematurely closing the tag
-      const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
-      html = html.replace(script.fullMatch, () => `${openTag}\n${safeJs}\n</script>`);
-    }
-  }
+  const back =
+    isFlip && entries.backHtml && backRefs
+      ? applyInlinedAssets(
+          entries.backHtml,
+          baseUrl,
+          backRefs.styleRefs,
+          backRefs.scriptRefs,
+          textByPath,
+          'back',
+        )
+      : null;
 
-  return new Blob([html], { type: 'text/html;charset=utf-8' });
+  return {
+    mode: isFlip ? 'flip' : 'single',
+    front,
+    back,
+  };
+}
+
+/**
+ * Backwards-compatible helper returning the primary/front HTML `Blob`.
+ */
+export async function generateBlob(root: IframeRoot): Promise<Blob> {
+  const result = await generateCardBlobs(root);
+  return result.front;
 }

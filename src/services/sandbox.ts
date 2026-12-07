@@ -194,6 +194,7 @@ onmessage = async (event) => {
     if (msg.action === 'review') {
       const card = msg.payload && msg.payload.card;
       const dir = msg.payload && msg.payload.dir ? String(msg.payload.dir) : 'right';
+      const flipped = Boolean(msg.payload && msg.payload.flipped);
       const itemId = card && card.data && card.data.id ? String(card.data.id) : null;
       if (itemId) {
         const delayMs = dir === 'left' ? 60000 : dir === 'down' ? 300000 : 1800000;
@@ -204,7 +205,7 @@ onmessage = async (event) => {
           'run',
         );
       }
-      postMessage({ action: 'response', requestId, payload: { ok: true, dir } });
+      postMessage({ action: 'response', requestId, payload: { ok: true, dir, flipped } });
       return;
     }
   } catch (err) {
@@ -374,6 +375,70 @@ document.querySelectorAll('[data-dir]').forEach((btn) => {
 });
 `;
 
+const BUILTIN_FLIP_FRONT_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="./" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="card">
+      <header class="top">
+        <span class="brand">
+          <img src="badge.svg" alt="" width="16" height="16" class="badge" />
+          <span id="category" class="meta">Loading…</span>
+        </span>
+        <span id="reps" class="meta mono"></span>
+      </header>
+      <section class="body">
+        <h1 id="front" class="front">Loading card…</h1>
+        <p id="hint" class="hint"></p>
+      </section>
+      <footer class="actions">
+        <p class="hint">Click anywhere on the card to reveal the answer.</p>
+      </footer>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>`;
+
+const BUILTIN_FLIP_BACK_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="./" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="card">
+      <header class="top">
+        <span class="brand">
+          <img src="badge.svg" alt="" width="16" height="16" class="badge" />
+          <span id="category" class="meta">Answer</span>
+        </span>
+        <span id="reps" class="meta mono"></span>
+      </header>
+      <section class="body">
+        <h2 id="front" class="hint"></h2>
+        <div class="rule"></div>
+        <p id="back" class="back">Loading answer…</p>
+      </section>
+      <footer class="actions">
+        <div class="swipe-row">
+          <button type="button" data-dir="left" class="btn ghost">Again</button>
+          <button type="button" data-dir="down" class="btn ghost">Hard</button>
+          <button type="button" data-dir="right" class="btn primary">Good</button>
+          <button type="button" data-dir="up" class="btn primary">Easy</button>
+        </div>
+      </footer>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>`;
+
 async function seedBuiltInFallbackSubject(): Promise<void> {
   const root = 'subjects/test_sub';
   const SQL = await getSqlJs();
@@ -393,11 +458,11 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
 
   const now = Date.now();
   const seedRows: Array<[string, string, string, string, string, number, number, string]> = [
-    ['c-1', 'Spacing Effect', 'Reviewing material across expanding intervals strengthens long-term retention far more than massed cramming.', 'Memory science', 'Learning', 0, now - 5000, 'card-app'],
+    ['c-1', 'Spacing Effect', 'Reviewing material across expanding intervals strengthens long-term retention far more than massed cramming.', 'Memory science', 'Learning', 0, now - 5000, 'flashcard'],
     ['c-2', 'Deficit Round Robin', 'Tracks cumulative share deficits across queues so weighted subjects converge to target proportions over time.', 'Session scheduler', 'Algorithms', 0, now - 4000, 'card-app'],
-    ['c-3', 'Web Worker Isolation', 'Running deck algorithms off the main thread prevents UI jank and enforces explicit RPC boundaries for database access.', 'Browser architecture', 'Systems', 0, now - 3000, 'card-app'],
+    ['c-3', 'Web Worker Isolation', 'Running deck algorithms off the main thread prevents UI jank and enforces explicit RPC boundaries for database access.', 'Browser architecture', 'Systems', 0, now - 3000, 'flashcard'],
     ['c-4', 'Blob HTML Assembly', 'Bundling local CSS and JS into an in-memory Blob URL avoids Capacitor /_capacitor_file_/ frame-ancestors restrictions.', 'Capacitor WebView', 'Mobile', 0, now - 2000, 'card-app'],
-    ['c-5', 'Retrieval Practice', 'Actively recalling an answer before revealing it creates stronger memory traces than passive re-reading.', 'Cognitive psychology', 'Learning', 0, now - 1000, 'card-app'],
+    ['c-5', 'Retrieval Practice', 'Actively recalling an answer before revealing it creates stronger memory traces than passive re-reading.', 'Cognitive psychology', 'Learning', 0, now - 1000, 'flashcard'],
     ['c-6', 'Parameterized SQL', 'Binding query arguments separately from SQL text eliminates injection bugs and enables prepared statement reuse.', 'SQLite & Drizzle', 'Systems', 0, now, 'card-app'],
   ];
 
@@ -420,6 +485,11 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
     Filesystem.mkdir({
       directory: Directory.Data,
       path: `${root}/card-app`,
+      recursive: true,
+    }).catch(() => {}),
+    Filesystem.mkdir({
+      directory: Directory.Data,
+      path: `${root}/flashcard`,
       recursive: true,
     }).catch(() => {}),
     Filesystem.mkdir({
@@ -460,6 +530,34 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
     Filesystem.writeFile({
       directory: Directory.Data,
       path: `${root}/card-app/app.js`,
+      data: BUILTIN_CARD_JS,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/flashcard/front.html`,
+      data: BUILTIN_FLIP_FRONT_HTML,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/flashcard/back.html`,
+      data: BUILTIN_FLIP_BACK_HTML,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/flashcard/styles.css`,
+      data: BUILTIN_CARD_CSS,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/flashcard/app.js`,
       data: BUILTIN_CARD_JS,
       recursive: true,
       encoding: Encoding.UTF8,

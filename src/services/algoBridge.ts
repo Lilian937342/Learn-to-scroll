@@ -13,6 +13,13 @@ export interface Card {
   endState?: Record<string, unknown>;
 }
 
+export interface ReviewMetadata {
+  flipped: boolean;
+  isFlipped: boolean;
+  flipCount: number;
+  hasBack: boolean;
+}
+
 export interface AlgorithmBridgeOptions {
   rootPath?: string | null;
   subjectId?: string;
@@ -393,8 +400,15 @@ export class AlgorithmBridge {
     return cards;
   }
 
-  async reviewCard(card: Card, dir: string): Promise<unknown> {
-    return this.sendWorkerRequest('review', { card, dir });
+  async reviewCard(card: Card, dir: string, meta?: Partial<ReviewMetadata>): Promise<unknown> {
+    return this.sendWorkerRequest('review', {
+      card,
+      dir,
+      flipped: meta?.flipped ?? false,
+      isFlipped: meta?.isFlipped ?? false,
+      flipCount: meta?.flipCount ?? 0,
+      hasBack: meta?.hasBack ?? false,
+    });
   }
 
   async getUrgencyCoeff(): Promise<number> {

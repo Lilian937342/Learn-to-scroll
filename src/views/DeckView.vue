@@ -19,7 +19,10 @@ import type { SwipeDirection } from '@/types/card';
 
 const scroller = useScroller();
 const { getDirectionMeta } = useSettings();
-const cardStackRef = ref<{ triggerSwipe: (direction: SwipeDirection) => void } | null>(null);
+const cardStackRef = ref<{
+  triggerSwipe: (direction: SwipeDirection) => void;
+  flipTopCard: () => boolean;
+} | null>(null);
 const mobileSheetOpen = ref(false);
 
 let removeBackInterceptor: (() => void) | null = null;
@@ -85,7 +88,12 @@ function handleKeydown(event: KeyboardEvent) {
     return;
   }
 
-  if (event.key === 'ArrowUp') {
+  if (event.key === ' ' && target?.tagName !== 'BUTTON') {
+    if (scroller.topCard.value?.hasBack) {
+      event.preventDefault();
+      cardStackRef.value?.flipTopCard();
+    }
+  } else if (event.key === 'ArrowUp') {
     event.preventDefault();
     handleTriggerSort('up');
   } else if (event.key === 'ArrowRight') {

@@ -6,6 +6,7 @@ interface UseSwipeGestureOptions {
   velocityThreshold?: number;
   exitDurationMs?: number;
   onCommit: (direction: SwipeDirection) => void;
+  onTap?: () => void;
 }
 
 export function useSwipeGesture(options: UseSwipeGestureOptions) {
@@ -174,6 +175,13 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     } else {
       offsetX.value = 0;
       offsetY.value = 0;
+
+      if (dominantDistance < 10 && elapsed < 380 && options.onTap) {
+        const el = event.target as HTMLElement | null;
+        if (!el?.closest?.('button, a, input, textarea, select, [data-no-flip]')) {
+          options.onTap();
+        }
+      }
     }
   }
 

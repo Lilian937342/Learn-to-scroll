@@ -12,7 +12,7 @@ import {
 import type { CardBridge } from '@/composables/useScroller';
 import { useSettings } from '@/composables/useSettings';
 import { createIframeEntryUrl, type IframeEntryHandle } from '@/services/dataServiceWorker';
-import { generateBlob } from '@/services/iframeLoader';
+import { generateCardBlobs } from '@/services/iframeLoader';
 import type { SwipeDirection } from '@/types/card';
 
 const props = withDefaults(
@@ -35,26 +35,47 @@ const props = withDefaults(
 
 const { getDirectionMeta } = useSettings();
 
-const iframeUrl = ref<string | null>(null);
-const iframeSandbox = ref<string>('allow-scripts allow-forms');
-const iframeRef = ref<HTMLIFrameElement | null>(null);
+const frontUrl = ref<string | null>(null);
+const backUrl = ref<string | null>(null);
+const frontSandbox = ref<string>('allow-scripts allow-forms');
+const backSandbox = ref<string>('allow-scripts allow-forms');
+const frontIframeRef = ref<HTMLIFrameElement | null>(null);
+const backIframeRef = ref<HTMLIFrameElement | null>(null);
+const hasBack = ref(false);
+const isFlipped = ref(false);
 const loading = ref(false);
 const loadError = ref<string | null>(null);
 
 let loadToken = 0;
-let currentHandle: IframeEntryHandle | null = null;
+let frontHandle: IframeEntryHandle | null = null;
+let backHandle: IframeEntryHandle | null = null;
+let unsubscribeFlip: (() => void) | null = null;
 
-function revokeCurrentUrl() {
-  if (currentHandle) {
-    currentHandle.revoke();
-    currentHandle = null;
+function revokeCurrentUrls() {
+  if (frontHandle) {
+    frontHandle.revoke();
+    frontHandle = null;
   }
-  iframeUrl.value = null;
+  if (backHandle) {
+    backHandle.revoke();
+    backHandle = null;
+  }
+  frontUrl.value = null;
+  backUrl.value = null;
 }
 
-async function loadCardBlob() {
+function syncFlipSubscription(card: CardBridge) {
+  unsubscribeFlip?.();
+  isFlipped.value = card.isFlipped;
+  hasBack.value = card.hasBack;
+  unsubscribeFlip = card.onFlipChange((flipped) => {
+    isFlipped.value = flipped;
+  });
+}
+
+async function loadCardBundle() {
   if (!props.shouldMountIframe) {
-    revokeCurrentUrl();
+    revokeCurrentUrls();
     loading.value = false;
     loadError.value = null;
     return;
@@ -63,26 +84,42 @@ async function loadCardBlob() {
   const currentToken = ++loadToken;
   loading.value = true;
   loadError.value = null;
-  revokeCurrentUrl();
+  revokeCurrentUrls();
 
   try {
-    const blob = await generateBlob({
+    const bundle = await generateCardBlobs({
       directory: Directory.Data,
       path: props.card.card.versoPath,
     });
 
     if (currentToken !== loadToken) return;
-    const handle = await createIframeEntryUrl(blob);
+
+    const [nextFrontHandle, nextBackHandle] = await Promise.all([
+      createIframeEntryUrl(bundle.front),
+      bundle.back ? createIframeEntryUrl(bundle.back) : Promise.resolve(null),
+    ]);
+
     if (currentToken !== loadToken) {
-      handle.revoke();
+      nextFrontHandle.revoke();
+      nextBackHandle?.revoke();
       return;
     }
 
-    currentHandle = handle;
-    iframeSandbox.value = handle.sandbox;
-    iframeUrl.value = handle.url;
+    frontHandle = nextFrontHandle;
+    backHandle = nextBackHandle;
+    frontSandbox.value = nextFrontHandle.sandbox;
+    backSandbox.value = nextBackHandle?.sandbox ?? 'allow-scripts allow-forms';
+    frontUrl.value = nextFrontHandle.url;
+    backUrl.value = nextBackHandle?.url ?? null;
+
+    const flippable = bundle.mode === 'flip' && nextBackHandle !== null;
+    hasBack.value = flippable;
+    props.card.setHasBack(flippable);
+    isFlipped.value = props.card.isFlipped;
   } catch (err) {
     if (currentToken !== loadToken) return;
+    hasBack.value = false;
+    props.card.setHasBack(false);
     loadError.value =
       err instanceof Error ? err.message : 'Unable to load card webapp bundle.';
   } finally {
@@ -92,24 +129,45 @@ async function loadCardBlob() {
   }
 }
 
-function handleIframeLoad() {
-  if (iframeRef.value) {
-    props.card.attachIframe(iframeRef.value);
+function handleFrontIframeLoad() {
+  if (frontIframeRef.value) {
+    props.card.attachIframe(frontIframeRef.value, 'front');
   }
 }
+
+function handleBackIframeLoad() {
+  if (backIframeRef.value) {
+    props.card.attachIframe(backIframeRef.value, 'back');
+  }
+}
+
+function handleFlipClick() {
+  if (!props.isTop || !hasBack.value) return;
+  props.card.toggleFlip();
+}
+
+watch(
+  () => props.card,
+  (nextCard, prevCard) => {
+    prevCard?.detachIframe();
+    syncFlipSubscription(nextCard);
+  },
+  { immediate: true },
+);
 
 watch(
   () => [props.card.id, props.card.card.versoPath, props.shouldMountIframe] as const,
   () => {
-    void loadCardBlob();
+    void loadCardBundle();
   },
   { immediate: true },
 );
 
 onBeforeUnmount(() => {
   loadToken += 1;
+  unsubscribeFlip?.();
   props.card.detachIframe();
-  revokeCurrentUrl();
+  revokeCurrentUrls();
 });
 
 const activeMeta = computed(() =>
@@ -135,6 +193,12 @@ const directionIcon = computed(() => {
       return null;
   }
 });
+
+const flipperStyle = computed(() => ({
+  transformStyle: 'preserve-3d' as const,
+  transform: isFlipped.value ? 'rotateY(180deg)' : 'rotateY(0deg)',
+  transition: 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+}));
 </script>
 
 <template>
@@ -147,6 +211,7 @@ const directionIcon = computed(() => {
     "
   >
     <div class="relative flex flex-1 overflow-hidden bg-white p-3">
+      <!-- Error State -->
       <div
         v-if="loadError"
         class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
@@ -158,24 +223,80 @@ const directionIcon = computed(() => {
         <button
           type="button"
           class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#EAEAE5] cursor-pointer"
-          @click="loadCardBlob"
+          @click.stop="loadCardBundle"
         >
           <RotateCw class="h-3.5 w-3.5" />
           <span>Retry</span>
         </button>
       </div>
 
+      <!-- Two-Sided Flippable Card (front.html + back.html) -->
+      <div
+        v-else-if="shouldMountIframe && hasBack && frontUrl && backUrl"
+        class="relative h-full w-full [perspective:1200px]"
+      >
+        <div class="relative h-full w-full will-change-transform" :style="flipperStyle">
+          <!-- Front Face -->
+          <div
+            class="absolute inset-0 h-full w-full bg-white [backface-visibility:hidden]"
+            :style="{
+              transform: 'rotateY(0deg)',
+              zIndex: isFlipped ? 0 : 1,
+            }"
+          >
+            <iframe
+              ref="frontIframeRef"
+              :src="frontUrl"
+              :title="`${card.title} front`"
+              :sandbox="frontSandbox"
+              class="h-full w-full border-0 bg-white"
+              :class="
+                isTop && !isDragging && !isFlipped
+                  ? 'pointer-events-auto'
+                  : 'pointer-events-none'
+              "
+              @load="handleFrontIframeLoad"
+            />
+          </div>
+
+          <!-- Back Face -->
+          <div
+            class="absolute inset-0 h-full w-full bg-white [backface-visibility:hidden]"
+            :style="{
+              transform: 'rotateY(180deg)',
+              zIndex: isFlipped ? 1 : 0,
+            }"
+          >
+            <iframe
+              ref="backIframeRef"
+              :src="backUrl"
+              :title="`${card.title} back`"
+              :sandbox="backSandbox"
+              class="h-full w-full border-0 bg-white"
+              :class="
+                isTop && !isDragging && isFlipped
+                  ? 'pointer-events-auto'
+                  : 'pointer-events-none'
+              "
+              @load="handleBackIframeLoad"
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- Single-Sided Card (app.html / index.html / front.html only) -->
       <iframe
-        v-else-if="shouldMountIframe && iframeUrl"
-        ref="iframeRef"
-        :src="iframeUrl"
+        v-else-if="shouldMountIframe && frontUrl"
+        ref="frontIframeRef"
+        :src="frontUrl"
         :title="`${card.title} card`"
-        :sandbox="iframeSandbox"
+        :sandbox="frontSandbox"
         class="h-full w-full border-0 bg-white"
         :class="isTop && !isDragging ? 'pointer-events-auto' : 'pointer-events-none'"
-        @load="handleIframeLoad"
+        @load="handleFrontIframeLoad"
       />
 
+      <!-- Placeholder while loading or stacked beneath top cards -->
       <div
         v-else
         class="flex h-full w-full flex-col items-center justify-center gap-1.5 p-6 text-center"
@@ -189,10 +310,32 @@ const directionIcon = computed(() => {
       </div>
     </div>
 
-    <!-- High-contrast directional swipe overlay (icon + text, never color alone) -->
+    <!-- Quiet tactile flip bar for two-sided cards -->
+    <button
+      v-if="hasBack"
+      type="button"
+      class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[#EAEAE5] bg-[#FAF9F7] px-4 text-xs text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer"
+      :aria-pressed="isFlipped"
+      :aria-label="isFlipped ? 'Show front side' : 'Flip to back side'"
+      @pointerdown.stop
+      @click.stop="handleFlipClick"
+    >
+      <span class="font-mono text-[11px] tracking-wide uppercase">
+        {{ isFlipped ? 'Back' : 'Front' }}
+      </span>
+      <span class="inline-flex items-center gap-1.5 font-medium">
+        <RotateCw
+          class="h-3.5 w-3.5 transition-transform duration-300"
+          :class="isFlipped ? 'rotate-180' : ''"
+        />
+        <span>{{ isFlipped ? 'Flip to front' : 'Tap to flip' }}</span>
+      </span>
+    </button>
+
+    <!-- High-contrast directional swipe overlay (outside 3D flipper so text never mirrors) -->
     <div
       v-if="isTop && activeMeta && stampOpacity > 0"
-      class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[24px] transition-opacity duration-75"
+      class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[24px] transition-opacity duration-75"
       :style="{
         opacity: stampOpacity,
         backgroundColor: `${activeMeta.softBg}E6`,

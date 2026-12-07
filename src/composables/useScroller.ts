@@ -1,12 +1,14 @@
 import { computed, markRaw, ref, shallowReactive, shallowRef } from 'vue';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { listActiveSubjectsWithSessions, type SubjectWithSessions } from '@/db/repositories/subjects';
-import { AlgorithmBridge, type Card } from '@/services/algoBridge';
+import { AlgorithmBridge, type Card, type ReviewMetadata } from '@/services/algoBridge';
 import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
 import { LocalDatabase } from '@/services/localDatabase';
 import { requestHandler, toPlainClone } from '@/services/requestHandler';
 import { ScrollerAlgorithm, type SubjectAlgo } from '@/services/ScrollAlgo';
 import { DIRECTIONS, type SwipeDirection } from '@/types/card';
+
+export type CardSide = 'front' | 'back';
 
 export interface ScrollerSortedEntry {
   cardBridge: CardBridge;
@@ -78,9 +80,16 @@ export class CardBridge {
   readonly subjectName: string;
   readonly sequence: number;
 
-  frame: HTMLIFrameElement | null = null;
+  frontFrame: HTMLIFrameElement | null = null;
+  backFrame: HTMLIFrameElement | null = null;
   summary: string | null = null;
 
+  hasBack = false;
+  isFlipped = false;
+  hasFlipped = false;
+  flipCount = 0;
+
+  private readonly flipListeners = new Set<(isFlipped: boolean, hasFlipped: boolean) => void>();
   private readonly onRequestSwipe?: (direction: SwipeDirection, cardBridge: CardBridge) => void;
 
   constructor(
@@ -97,20 +106,103 @@ export class CardBridge {
     this.subjectName = bridge.subjectName;
     this.sequence = options.sequence ?? 1;
     this.onRequestSwipe = options.onRequestSwipe;
-    this.id = card.id ? `${bridge.subjectId}-${card.id}-${generateCardBridgeId().slice(-4)}` : generateCardBridgeId();
+    this.id = card.id
+      ? `${bridge.subjectId}-${card.id}-${generateCardBridgeId().slice(-4)}`
+      : generateCardBridgeId();
+  }
+
+  get frame(): HTMLIFrameElement | null {
+    return this.isFlipped ? (this.backFrame ?? this.frontFrame) : this.frontFrame;
   }
 
   get title(): string {
     return deriveCardTitle(this.card, this.subjectName);
   }
 
-  async review(dir: string): Promise<unknown> {
-    return this.bridge.reviewCard(this.card, dir);
+  getReviewMetadata(): ReviewMetadata {
+    return {
+      flipped: this.hasFlipped,
+      isFlipped: this.isFlipped,
+      flipCount: this.flipCount,
+      hasBack: this.hasBack,
+    };
   }
 
-  private replyToIframe(requestId: string | undefined, payload: unknown, error?: string): void {
-    if (!requestId || !this.frame?.contentWindow) return;
-    this.frame.contentWindow.postMessage(
+  setHasBack(hasBack: boolean): void {
+    this.hasBack = hasBack;
+    if (!hasBack && this.isFlipped) {
+      this.isFlipped = false;
+      this.notifyFlipListeners();
+    }
+  }
+
+  onFlipChange(listener: (isFlipped: boolean, hasFlipped: boolean) => void): () => void {
+    this.flipListeners.add(listener);
+    return () => {
+      this.flipListeners.delete(listener);
+    };
+  }
+
+  private notifyFlipListeners(): void {
+    for (const listener of this.flipListeners) {
+      listener(this.isFlipped, this.hasFlipped);
+    }
+  }
+
+  toggleFlip(forceFlipped?: boolean): boolean {
+    if (!this.hasBack) return false;
+    const nextFlipped = typeof forceFlipped === 'boolean' ? forceFlipped : !this.isFlipped;
+    if (nextFlipped === this.isFlipped) return this.isFlipped;
+
+    this.isFlipped = nextFlipped;
+    this.flipCount += 1;
+    if (this.isFlipped) {
+      this.hasFlipped = true;
+    }
+
+    const message = toPlainClone({
+      action: 'flipped',
+      payload: {
+        cardId: this.id,
+        isFlipped: this.isFlipped,
+        hasFlipped: this.hasFlipped,
+        flipCount: this.flipCount,
+        side: this.isFlipped ? 'back' : 'front',
+      },
+    });
+    this.frontFrame?.contentWindow?.postMessage(message, '*');
+    this.backFrame?.contentWindow?.postMessage(message, '*');
+    this.notifyFlipListeners();
+    return this.isFlipped;
+  }
+
+  ownsWindow(source: MessageEventSource | null): boolean {
+    if (!source) return true;
+    if (!this.frontFrame && !this.backFrame) return true;
+    return (
+      source === this.frontFrame?.contentWindow ||
+      source === this.backFrame?.contentWindow
+    );
+  }
+
+  async review(dir: string): Promise<unknown> {
+    return this.bridge.reviewCard(this.card, dir, this.getReviewMetadata());
+  }
+
+  private replyToIframe(
+    requestId: string | undefined,
+    payload: unknown,
+    error?: string,
+    source?: MessageEventSource | null,
+  ): void {
+    if (!requestId) return;
+    const targetWindow =
+      source && 'postMessage' in source
+        ? (source as Window)
+        : this.frame?.contentWindow;
+    if (!targetWindow) return;
+
+    targetWindow.postMessage(
       toPlainClone({
         requestId,
         action: 'response',
@@ -124,18 +216,53 @@ export class CardBridge {
     action: string,
     payload: Record<string, unknown>,
     requestId?: string,
+    source?: MessageEventSource | null,
   ): Promise<void> {
     switch (action) {
       case 'state':
       case 'getState':
       case 'requestContext': {
-        this.replyToIframe(requestId, {
-          cardId: this.id,
-          subjectId: this.subjectId,
-          subjectName: this.subjectName,
-          data: this.card.data,
-          state: this.card.state,
-        });
+        const side: CardSide =
+          source && source === this.backFrame?.contentWindow ? 'back' : 'front';
+        this.replyToIframe(
+          requestId,
+          {
+            cardId: this.id,
+            subjectId: this.subjectId,
+            subjectName: this.subjectName,
+            side,
+            hasBack: this.hasBack,
+            isFlipped: this.isFlipped,
+            hasFlipped: this.hasFlipped,
+            data: this.card.data,
+            state: this.card.state,
+          },
+          undefined,
+          source,
+        );
+        return;
+      }
+
+      case 'flip':
+      case 'card:flip': {
+        const force =
+          typeof payload.flipped === 'boolean'
+            ? payload.flipped
+            : typeof payload.toSide === 'string'
+              ? payload.toSide === 'back'
+              : undefined;
+        const nextFlipped = this.toggleFlip(force);
+        this.replyToIframe(
+          requestId,
+          {
+            ok: true,
+            isFlipped: nextFlipped,
+            hasFlipped: this.hasFlipped,
+            flipCount: this.flipCount,
+          },
+          undefined,
+          source,
+        );
         return;
       }
 
@@ -146,7 +273,7 @@ export class CardBridge {
         if (typeof payload.summary === 'string' && payload.summary.trim()) {
           this.summary = payload.summary.trim().slice(0, 80);
         }
-        this.replyToIframe(requestId, { ok: true });
+        this.replyToIframe(requestId, { ok: true }, undefined, source);
         return;
       }
 
@@ -165,7 +292,7 @@ export class CardBridge {
 
         try {
           const result = await this.review(dir);
-          this.replyToIframe(requestId, { ok: true, result });
+          this.replyToIframe(requestId, { ok: true, result }, undefined, source);
           if (payload.autoSwipe === true && isSwipeDirection(dir)) {
             this.onRequestSwipe?.(dir, this);
           }
@@ -174,6 +301,7 @@ export class CardBridge {
             requestId,
             null,
             err instanceof Error ? err.message : 'Card review failed',
+            source,
           );
         }
         return;
@@ -185,22 +313,32 @@ export class CardBridge {
         const dir = payload.direction ?? payload.dir;
         if (isSwipeDirection(dir)) {
           this.onRequestSwipe?.(dir, this);
-          this.replyToIframe(requestId, { ok: true });
+          this.replyToIframe(requestId, { ok: true }, undefined, source);
         } else {
-          this.replyToIframe(requestId, null, 'Invalid swipe direction');
+          this.replyToIframe(requestId, null, 'Invalid swipe direction', source);
         }
         return;
       }
 
       default:
         if (requestId) {
-          this.replyToIframe(requestId, null, `Unsupported card action "${action}"`);
+          this.replyToIframe(
+            requestId,
+            null,
+            `Unsupported card action "${action}"`,
+            source,
+          );
         }
     }
   }
 
-  attachIframe(iframe: HTMLIFrameElement): void {
-    this.frame = iframe;
+  attachIframe(iframe: HTMLIFrameElement, side: CardSide = 'front'): void {
+    if (side === 'back') {
+      this.backFrame = iframe;
+    } else {
+      this.frontFrame = iframe;
+    }
+
     iframe.contentWindow?.postMessage(
       toPlainClone({
         action: 'state',
@@ -208,6 +346,10 @@ export class CardBridge {
           cardId: this.id,
           subjectId: this.subjectId,
           subjectName: this.subjectName,
+          side,
+          hasBack: this.hasBack,
+          isFlipped: this.isFlipped,
+          hasFlipped: this.hasFlipped,
           data: this.card.data,
           state: this.card.state,
         },
@@ -216,8 +358,13 @@ export class CardBridge {
     );
   }
 
-  detachIframe(): void {
-    this.frame = null;
+  detachIframe(side?: CardSide): void {
+    if (!side || side === 'front') {
+      this.frontFrame = null;
+    }
+    if (!side || side === 'back') {
+      this.backFrame = null;
+    }
   }
 }
 
@@ -306,12 +453,12 @@ export const messageHandler = (event: MessageEvent<unknown>): void => {
       activeCardsById.get(msg.card) ?? queue.value.find((c) => c.id === msg.card);
     if (!targetCard) return;
 
-    // Verify that window messages claiming to come from a card actually originate from its iframe
-    if (targetCard.frame && event.source && event.source !== targetCard.frame.contentWindow) {
+    // Verify that window messages claiming to come from a card originate from its front or back iframe
+    if (!targetCard.ownsWindow(event.source)) {
       return;
     }
 
-    void targetCard.handleMessage(msg.action, msg.payload, msg.requestId);
+    void targetCard.handleMessage(msg.action, msg.payload, msg.requestId, event.source);
   }
 };
 

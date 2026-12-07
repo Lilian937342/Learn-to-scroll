@@ -23,6 +23,9 @@ const gesture = useSwipeGesture({
   onCommit(direction) {
     emit('sort', direction);
   },
+  onTap() {
+    props.cards[0]?.toggleFlip();
+  },
 });
 
 let unsubscribeCardSwipe: (() => void) | null = null;
@@ -64,6 +67,7 @@ function getDepthStyle(index: number) {
 
 defineExpose({
   triggerSwipe: gesture.triggerSwipe,
+  flipTopCard: () => props.cards[0]?.toggleFlip() ?? false,
 });
 </script>
 
