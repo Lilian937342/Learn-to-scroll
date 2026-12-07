@@ -194,145 +194,163 @@ const directionIcon = computed(() => {
   }
 });
 
+const cardSurfaceClass = computed(() =>
+  props.isTop
+    ? 'border-[#E2E2DC] shadow-[0_14px_34px_-16px_rgba(20,20,19,0.16)]'
+    : 'border-[#EAEAE5]',
+);
+
 const flipperStyle = computed(() => ({
   transformStyle: 'preserve-3d' as const,
   transform: isFlipped.value ? 'rotateY(180deg)' : 'rotateY(0deg)',
-  transition: 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+  transition: 'transform 460ms cubic-bezier(0.22, 1, 0.36, 1)',
 }));
 </script>
 
 <template>
-  <article
-    class="relative flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white transition-colors duration-150"
-    :class="
-      isTop
-        ? 'border-[#E2E2DC] shadow-[0_14px_34px_-16px_rgba(20,20,19,0.16)]'
-        : 'border-[#EAEAE5]'
-    "
-  >
-    <div class="relative flex flex-1 overflow-hidden bg-white p-3">
-      <!-- Error State -->
-      <div
-        v-if="loadError"
-        class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
+  <div class="relative h-full w-full [perspective:1400px]">
+    <!-- Two-Sided Full-Card 3D Flipper (entire card border, shadow, content & footer flip together) -->
+    <div
+      v-if="!loadError && shouldMountIframe && hasBack && frontUrl && backUrl"
+      class="relative h-full w-full will-change-transform"
+      :style="flipperStyle"
+    >
+      <!-- Front Card Face -->
+      <article
+        class="absolute inset-0 flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white"
+        :class="cardSurfaceClass"
+        :style="{
+          transform: 'rotateY(0deg) translateZ(0.5px)',
+          backfaceVisibility: 'hidden',
+          WebkitBackfaceVisibility: 'hidden',
+        }"
       >
-        <AlertCircle class="h-6 w-6 text-[#9E2A21]" />
-        <p class="max-w-[28ch] text-xs leading-relaxed text-[#63635E]">
-          {{ loadError }}
-        </p>
+        <div class="relative flex flex-1 overflow-hidden bg-white p-3">
+          <iframe
+            ref="frontIframeRef"
+            :src="frontUrl"
+            :title="`${card.title} front`"
+            :sandbox="frontSandbox"
+            class="h-full w-full border-0 bg-white"
+            :class="
+              isTop && !isDragging && !isFlipped
+                ? 'pointer-events-auto'
+                : 'pointer-events-none'
+            "
+            @load="handleFrontIframeLoad"
+          />
+        </div>
+
         <button
           type="button"
-          class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#EAEAE5] cursor-pointer"
-          @click.stop="loadCardBundle"
+          class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[#EAEAE5] bg-[#FAF9F7] px-4 text-xs text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer"
+          :aria-pressed="false"
+          aria-label="Flip to back side"
+          @pointerdown.stop
+          @click.stop="handleFlipClick"
         >
-          <RotateCw class="h-3.5 w-3.5" />
-          <span>Retry</span>
+          <span class="font-mono text-[11px] tracking-wide uppercase">Front</span>
+          <span class="inline-flex items-center gap-1.5 font-medium">
+            <RotateCw class="h-3.5 w-3.5" />
+            <span>Tap to flip</span>
+          </span>
         </button>
-      </div>
+      </article>
 
-      <!-- Two-Sided Flippable Card (front.html + back.html) -->
-      <div
-        v-else-if="shouldMountIframe && hasBack && frontUrl && backUrl"
-        class="relative h-full w-full [perspective:1200px]"
+      <!-- Back Card Face -->
+      <article
+        class="absolute inset-0 flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white"
+        :class="cardSurfaceClass"
+        :style="{
+          transform: 'rotateY(180deg) translateZ(0.5px)',
+          backfaceVisibility: 'hidden',
+          WebkitBackfaceVisibility: 'hidden',
+        }"
       >
-        <div class="relative h-full w-full will-change-transform" :style="flipperStyle">
-          <!-- Front Face -->
-          <div
-            class="absolute inset-0 h-full w-full bg-white [backface-visibility:hidden]"
-            :style="{
-              transform: 'rotateY(0deg)',
-              zIndex: isFlipped ? 0 : 1,
-            }"
-          >
-            <iframe
-              ref="frontIframeRef"
-              :src="frontUrl"
-              :title="`${card.title} front`"
-              :sandbox="frontSandbox"
-              class="h-full w-full border-0 bg-white"
-              :class="
-                isTop && !isDragging && !isFlipped
-                  ? 'pointer-events-auto'
-                  : 'pointer-events-none'
-              "
-              @load="handleFrontIframeLoad"
-            />
-          </div>
-
-          <!-- Back Face -->
-          <div
-            class="absolute inset-0 h-full w-full bg-white [backface-visibility:hidden]"
-            :style="{
-              transform: 'rotateY(180deg)',
-              zIndex: isFlipped ? 1 : 0,
-            }"
-          >
-            <iframe
-              ref="backIframeRef"
-              :src="backUrl"
-              :title="`${card.title} back`"
-              :sandbox="backSandbox"
-              class="h-full w-full border-0 bg-white"
-              :class="
-                isTop && !isDragging && isFlipped
-                  ? 'pointer-events-auto'
-                  : 'pointer-events-none'
-              "
-              @load="handleBackIframeLoad"
-            />
-          </div>
+        <div class="relative flex flex-1 overflow-hidden bg-white p-3">
+          <iframe
+            ref="backIframeRef"
+            :src="backUrl"
+            :title="`${card.title} back`"
+            :sandbox="backSandbox"
+            class="h-full w-full border-0 bg-white"
+            :class="
+              isTop && !isDragging && isFlipped
+                ? 'pointer-events-auto'
+                : 'pointer-events-none'
+            "
+            @load="handleBackIframeLoad"
+          />
         </div>
-      </div>
 
-      <!-- Single-Sided Card (app.html / index.html / front.html only) -->
-      <iframe
-        v-else-if="shouldMountIframe && frontUrl"
-        ref="frontIframeRef"
-        :src="frontUrl"
-        :title="`${card.title} card`"
-        :sandbox="frontSandbox"
-        class="h-full w-full border-0 bg-white"
-        :class="isTop && !isDragging ? 'pointer-events-auto' : 'pointer-events-none'"
-        @load="handleFrontIframeLoad"
-      />
-
-      <!-- Placeholder while loading or stacked beneath top cards -->
-      <div
-        v-else
-        class="flex h-full w-full flex-col items-center justify-center gap-1.5 p-6 text-center"
-      >
-        <span class="font-display text-sm font-semibold tracking-tight text-[#2A2A28]">
-          {{ card.title }}
-        </span>
-        <span class="font-mono text-[11px] text-[#7A7A74]">
-          {{ loading ? 'Loading card…' : card.subjectName }}
-        </span>
-      </div>
+        <button
+          type="button"
+          class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[#EAEAE5] bg-[#FAF9F7] px-4 text-xs text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer"
+          :aria-pressed="true"
+          aria-label="Show front side"
+          @pointerdown.stop
+          @click.stop="handleFlipClick"
+        >
+          <span class="font-mono text-[11px] tracking-wide uppercase">Back</span>
+          <span class="inline-flex items-center gap-1.5 font-medium">
+            <RotateCw class="h-3.5 w-3.5 rotate-180" />
+            <span>Flip to front</span>
+          </span>
+        </button>
+      </article>
     </div>
 
-    <!-- Quiet tactile flip bar for two-sided cards -->
-    <button
-      v-if="hasBack"
-      type="button"
-      class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[#EAEAE5] bg-[#FAF9F7] px-4 text-xs text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer"
-      :aria-pressed="isFlipped"
-      :aria-label="isFlipped ? 'Show front side' : 'Flip to back side'"
-      @pointerdown.stop
-      @click.stop="handleFlipClick"
+    <!-- Single-Sided Card / Loading / Error State -->
+    <article
+      v-else
+      class="relative flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white transition-colors duration-150"
+      :class="cardSurfaceClass"
     >
-      <span class="font-mono text-[11px] tracking-wide uppercase">
-        {{ isFlipped ? 'Back' : 'Front' }}
-      </span>
-      <span class="inline-flex items-center gap-1.5 font-medium">
-        <RotateCw
-          class="h-3.5 w-3.5 transition-transform duration-300"
-          :class="isFlipped ? 'rotate-180' : ''"
-        />
-        <span>{{ isFlipped ? 'Flip to front' : 'Tap to flip' }}</span>
-      </span>
-    </button>
+      <div class="relative flex flex-1 overflow-hidden bg-white p-3">
+        <div
+          v-if="loadError"
+          class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
+        >
+          <AlertCircle class="h-6 w-6 text-[#9E2A21]" />
+          <p class="max-w-[28ch] text-xs leading-relaxed text-[#63635E]">
+            {{ loadError }}
+          </p>
+          <button
+            type="button"
+            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#EAEAE5] cursor-pointer"
+            @click.stop="loadCardBundle"
+          >
+            <RotateCw class="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
 
-    <!-- High-contrast directional swipe overlay (outside 3D flipper so text never mirrors) -->
+        <iframe
+          v-else-if="shouldMountIframe && frontUrl"
+          ref="frontIframeRef"
+          :src="frontUrl"
+          :title="`${card.title} card`"
+          :sandbox="frontSandbox"
+          class="h-full w-full border-0 bg-white"
+          :class="isTop && !isDragging ? 'pointer-events-auto' : 'pointer-events-none'"
+          @load="handleFrontIframeLoad"
+        />
+
+        <div
+          v-else
+          class="flex h-full w-full flex-col items-center justify-center gap-1.5 p-6 text-center"
+        >
+          <span class="font-display text-sm font-semibold tracking-tight text-[#2A2A28]">
+            {{ card.title }}
+          </span>
+          <span class="font-mono text-[11px] text-[#7A7A74]">
+            {{ loading ? 'Loading card…' : card.subjectName }}
+          </span>
+        </div>
+      </div>
+    </article>
+
+    <!-- High-contrast directional swipe overlay (stays un-mirrored above the 3D flipper) -->
     <div
       v-if="isTop && activeMeta && stampOpacity > 0"
       class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[24px] transition-opacity duration-75"
@@ -354,5 +372,5 @@ const flipperStyle = computed(() => ({
         </span>
       </div>
     </div>
-  </article>
+  </div>
 </template>
