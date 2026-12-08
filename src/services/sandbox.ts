@@ -4,7 +4,7 @@ import { db, initDatabase } from '@/db/client';
 import { subjectsTable } from '@/db/schema';
 import { getSqlJs } from '@/services/localDatabase';
 
-const DEV_LAN_SERVER_URL = 'http://192.168.0.45:8081/';
+const DEV_LAN_SERVER_URL = 'http://10.70.182.55:8081/';
 const FETCH_TIMEOUT_MS = 1800;
 
 interface DiscoveredEntry {
@@ -109,7 +109,7 @@ async function copyFromServer(
   await Promise.all(
     dirEntries.map((dir,i) =>{
       console.log("Try dir", dir)
-      // if(dir.path.includes("media")) return Promise.resolve(true)
+      if(dir.path.includes("media")) return Promise.resolve(true)
       return copyFromServer({ directory, path: `${path}${dir.path}` }, dir.url);
     }),
   );
