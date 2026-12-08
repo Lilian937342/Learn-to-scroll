@@ -82,6 +82,8 @@ function getIcon(direction: SwipeDirection) {
         />
         <span class="font-medium text-[#2A2A28]">{{ activeMeta.label }}</span>
         <span aria-hidden="true">·</span>
+        <span class="font-mono text-[11px] tabular-nums">Rating {{ activeMeta.rating }}</span>
+        <span aria-hidden="true">·</span>
         <span>{{ activeMeta.actionHint }}</span>
       </div>
       <span class="font-mono text-[11px] text-[#7A7A74]">Key {{ activeMeta.shortcut }}</span>

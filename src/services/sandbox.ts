@@ -193,19 +193,25 @@ onmessage = async (event) => {
 
     if (msg.action === 'review') {
       const card = msg.payload && msg.payload.card;
-      const dir = msg.payload && msg.payload.dir ? String(msg.payload.dir) : 'right';
+      const rating = Number(msg.payload && msg.payload.rating) || 3;
       const flipped = Boolean(msg.payload && msg.payload.flipped);
       const itemId = card && card.data && card.data.id ? String(card.data.id) : null;
       if (itemId) {
-        const delayMs = dir === 'left' ? 60000 : dir === 'down' ? 300000 : 1800000;
-        const delta = dir === 'left' ? 0 : 1;
+        const delayByRating = {
+          1: 60000,
+          2: 300000,
+          3: 1800000,
+          4: 7200000,
+        };
+        const delayMs = delayByRating[rating] ?? 1800000;
+        const delta = rating === 1 ? 0 : 1;
         await sendSql(
           'UPDATE cards SET reps = reps + ?, due_at = ? WHERE id = ?',
           [delta, Date.now() + delayMs, itemId],
           'run',
         );
       }
-      postMessage({ action: 'response', requestId, payload: { ok: true, dir, flipped } });
+      postMessage({ action: 'response', requestId, payload: { ok: true, rating, flipped } });
       return;
     }
   } catch (err) {
@@ -246,10 +252,10 @@ const BUILTIN_CARD_HTML = `<!doctype html>
       <footer class="actions">
         <button type="button" id="revealBtn" class="btn primary">Reveal answer</button>
         <div id="swipeActions" class="swipe-row hidden">
-          <button type="button" data-dir="left" class="btn ghost">Again</button>
-          <button type="button" data-dir="down" class="btn ghost">Hard</button>
-          <button type="button" data-dir="right" class="btn primary">Good</button>
-          <button type="button" data-dir="up" class="btn primary">Easy</button>
+          <button type="button" data-rating="1" class="btn ghost">Again</button>
+          <button type="button" data-rating="2" class="btn ghost">Hard</button>
+          <button type="button" data-rating="3" class="btn primary">Good</button>
+          <button type="button" data-rating="4" class="btn primary">Easy</button>
         </div>
       </footer>
     </main>
@@ -362,14 +368,16 @@ revealBtn?.addEventListener('click', () => {
   swipeActions?.classList.remove('hidden');
 });
 
-document.querySelectorAll('[data-dir]').forEach((btn) => {
+document.querySelectorAll('[data-rating], [data-dir]').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const ratingAttr = btn.getAttribute('data-rating');
     const direction = btn.getAttribute('data-dir');
-    if (!cardId || !direction) return;
+    if (!cardId) return;
+    const payload = ratingAttr ? { rating: Number(ratingAttr) } : { direction };
     window.parent.postMessage({
       card: cardId,
       action: 'sort',
-      payload: { direction },
+      payload,
     }, '*');
   });
 });
@@ -428,10 +436,10 @@ const BUILTIN_FLIP_BACK_HTML = `<!doctype html>
       </section>
       <footer class="actions">
         <div class="swipe-row">
-          <button type="button" data-dir="left" class="btn ghost">Again</button>
-          <button type="button" data-dir="down" class="btn ghost">Hard</button>
-          <button type="button" data-dir="right" class="btn primary">Good</button>
-          <button type="button" data-dir="up" class="btn primary">Easy</button>
+          <button type="button" data-rating="1" class="btn ghost">Again</button>
+          <button type="button" data-rating="2" class="btn ghost">Hard</button>
+          <button type="button" data-rating="3" class="btn primary">Good</button>
+          <button type="button" data-rating="4" class="btn primary">Easy</button>
         </div>
       </footer>
     </main>

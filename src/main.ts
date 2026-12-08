@@ -1,7 +1,7 @@
 import { createApp } from 'vue';
 import App from './App.vue';
 import './index.css';
-import { hydrateSettingsFromDb } from '@/composables/useSettings';
+import { hydrateSettingsFromPreferences } from '@/composables/useSettings';
 import { initDatabase } from '@/db/client';
 import { router } from '@/router';
 import { initNativeShell } from '@/services/capacitor';
@@ -13,12 +13,12 @@ async function bootstrap() {
   void initNavigationHandler(router);
   void ensureDataServiceWorkerReady();
 
-  try {
-    await initDatabase();
-    await hydrateSettingsFromDb();
-  } catch (error) {
-    console.error('[bootstrap] Database initialization warning:', error);
-  }
+  await Promise.all([
+    hydrateSettingsFromPreferences(),
+    initDatabase().catch((error) => {
+      console.error('[bootstrap] Database initialization warning:', error);
+    }),
+  ]);
 
   createApp(App).use(router).mount('#app');
 }

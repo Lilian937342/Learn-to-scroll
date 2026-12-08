@@ -7,7 +7,13 @@ import { useSettings, type SwipeSensitivity } from '@/composables/useSettings';
 import { getDatabaseStatus } from '@/db/client';
 import { getPlatformLabel, isNativeApp } from '@/services/capacitor';
 import { navigateBack } from '@/services/navigation';
-import { DIRECTION_CONFIG, DIRECTIONS, type SwipeDirection } from '@/types/card';
+import {
+  DIRECTION_CONFIG,
+  DIRECTIONS,
+  RATING_LABELS,
+  REVIEW_RATINGS,
+  type SwipeDirection,
+} from '@/types/card';
 
 const router = useRouter();
 const scroller = useScroller();
@@ -18,6 +24,7 @@ const {
   hasCustomChanges,
   setDirectionLabel,
   normalizeDirectionLabel,
+  setDirectionRating,
   resetSettings,
 } = useSettings();
 
@@ -211,14 +218,18 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- Section 2: Four Direction Labels -->
+      <!-- Section 2: Four Direction Ratings & Labels -->
       <section class="mt-9" aria-labelledby="section-directions">
         <div class="pb-3">
           <h2 id="section-directions" class="text-sm font-semibold tracking-tight text-[#141413]">
-            Direction labels
+            Swipe directions and ratings
           </h2>
           <p class="mt-0.5 text-xs text-[#63635E]">
-            Rename each of the four sorting piles to fit your workflow.
+            Map each swipe direction to a rating from 1 to 4 sent to the deck algorithm. Selecting a
+            rating already in use swaps the two directions.
+          </p>
+          <p class="mt-1.5 font-mono text-[11px] text-[#7A7A74] tabular-nums">
+            1 Again · 2 Hard · 3 Good · 4 Easy
           </p>
         </div>
 
@@ -226,7 +237,7 @@ onBeforeUnmount(() => {
           <div
             v-for="dir in DIRECTIONS"
             :key="dir"
-            class="flex items-center justify-between gap-4 px-5 py-3.5"
+            class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <label
               :for="`direction-label-${dir}`"
@@ -245,21 +256,50 @@ onBeforeUnmount(() => {
                 <span class="block text-sm font-medium capitalize text-[#141413]">
                   Swipe {{ dir }}
                 </span>
-                <span class="block text-xs text-[#63635E]">
-                  Key {{ DIRECTION_CONFIG[dir].shortcut }} · {{ DIRECTION_CONFIG[dir].actionHint }}
+                <span class="block text-xs text-[#63635E] tabular-nums">
+                  Key {{ DIRECTION_CONFIG[dir].shortcut }} · Rating
+                  {{ settings.directionRatings[dir] }}
+                  ({{ RATING_LABELS[settings.directionRatings[dir]] }})
                 </span>
               </span>
             </label>
 
-            <input
-              :id="`direction-label-${dir}`"
-              type="text"
-              maxlength="18"
-              :value="settings.directionLabels[dir]"
-              class="h-11 w-36 rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] px-3 text-sm font-medium text-[#141413] transition-colors focus:border-[#141413] focus:bg-white focus:outline-none sm:w-44"
-              @input="setDirectionLabel(dir, ($event.target as HTMLInputElement).value)"
-              @blur="normalizeDirectionLabel(dir)"
-            />
+            <div class="flex items-center gap-2.5 sm:shrink-0">
+              <div
+                class="grid grid-cols-4 gap-1 rounded-xl bg-[#F1F1ED] p-1 shrink-0"
+                role="radiogroup"
+                :aria-label="`Rating for swipe ${dir}`"
+              >
+                <button
+                  v-for="rating in REVIEW_RATINGS"
+                  :key="rating"
+                  type="button"
+                  role="radio"
+                  :aria-checked="settings.directionRatings[dir] === rating"
+                  :title="`${rating} · ${RATING_LABELS[rating]}`"
+                  class="min-h-[44px] min-w-[40px] rounded-lg px-2 font-mono text-xs font-medium tabular-nums transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                  :class="
+                    settings.directionRatings[dir] === rating
+                      ? 'bg-white text-[#141413] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                      : 'text-[#63635E] hover:text-[#141413]'
+                  "
+                  @click="setDirectionRating(dir, rating)"
+                >
+                  {{ rating }}
+                </button>
+              </div>
+
+              <input
+                :id="`direction-label-${dir}`"
+                type="text"
+                maxlength="18"
+                :aria-label="`Label for swipe ${dir}`"
+                :value="settings.directionLabels[dir]"
+                class="h-11 min-w-0 flex-1 rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] px-3 text-sm font-medium text-[#141413] transition-colors focus:border-[#141413] focus:bg-white focus:outline-none sm:w-32 sm:flex-none"
+                @input="setDirectionLabel(dir, ($event.target as HTMLInputElement).value)"
+                @blur="normalizeDirectionLabel(dir)"
+              />
+            </div>
           </div>
         </div>
       </section>
@@ -292,6 +332,11 @@ onBeforeUnmount(() => {
               <RotateCcw class="h-3.5 w-3.5" />
               <span>Clear piles</span>
             </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-4 px-5 py-4 text-sm">
+            <span class="text-[#52524E]">App preferences</span>
+            <span class="font-mono text-xs text-[#141413]">@capacitor/preferences</span>
           </div>
 
           <div class="flex items-center justify-between gap-4 px-5 py-4 text-sm">

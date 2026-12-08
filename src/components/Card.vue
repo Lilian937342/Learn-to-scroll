@@ -370,6 +370,9 @@ const flipperStyle = computed(() => ({
         <span class="font-display text-lg font-semibold tracking-tight whitespace-nowrap">
           {{ activeMeta.label }}
         </span>
+        <span class="font-mono text-xs opacity-65 tabular-nums">
+          {{ activeMeta.rating }}
+        </span>
       </div>
     </div>
   </div>

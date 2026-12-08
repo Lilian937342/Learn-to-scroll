@@ -1,7 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { db, initDatabase } from '@/db/client';
 import {
-  appStateTable,
   sessionsTable,
   subjectsTable,
   type NewSubjectRow,
@@ -12,44 +11,6 @@ import {
 export type SubjectWithSessions = SubjectRow & {
   sessions: SessionRow[];
 };
-
-export async function getAppStateValue<T>(key: string): Promise<T | null> {
-  await initDatabase();
-  const row = await db
-    .select()
-    .from(appStateTable)
-    .where(eq(appStateTable.key, key))
-    .get();
-
-  if (!row) return null;
-
-  try {
-    return JSON.parse(row.value) as T;
-  } catch {
-    return null;
-  }
-}
-
-export async function setAppStateValue(key: string, value: unknown): Promise<void> {
-  await initDatabase();
-  const serialized = JSON.stringify(value);
-  const now = Date.now();
-
-  await db
-    .insert(appStateTable)
-    .values({
-      key,
-      value: serialized,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: appStateTable.key,
-      set: {
-        value: serialized,
-        updatedAt: now,
-      },
-    });
-}
 
 export async function listActiveSubjectsWithSessions(): Promise<SubjectWithSessions[]> {
   await initDatabase();

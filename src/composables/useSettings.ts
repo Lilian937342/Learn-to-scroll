@@ -1,6 +1,14 @@
 import { computed, reactive, watch } from 'vue';
-import { getAppStateValue, setAppStateValue } from '@/db/repositories/subjects';
-import { DIRECTION_CONFIG, type DirectionMeta, type SwipeDirection } from '@/types/card';
+import { getPreference, setPreference } from '@/services/preferences';
+import {
+  DEFAULT_DIRECTION_RATINGS,
+  DIRECTION_CONFIG,
+  DIRECTIONS,
+  parseReviewRating,
+  type DirectionMeta,
+  type ReviewRating,
+  type SwipeDirection,
+} from '@/types/card';
 
 export type SwipeSensitivity = 'light' | 'balanced' | 'firm';
 
@@ -9,10 +17,11 @@ export interface AppSettings {
   swipeSensitivity: SwipeSensitivity;
   showCompassHints: boolean;
   directionLabels: Record<SwipeDirection, string>;
+  directionRatings: Record<SwipeDirection, ReviewRating>;
 }
 
-const STORAGE_KEY = 'quadsort:settings:v1';
-const DB_STATE_KEY = 'app:settings';
+const PREFERENCES_KEY = 'app_settings';
+const LEGACY_STORAGE_KEY = 'quadsort:settings:v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   hapticsEnabled: true,
@@ -24,6 +33,12 @@ const DEFAULT_SETTINGS: AppSettings = {
     down: DIRECTION_CONFIG.down.label,
     left: DIRECTION_CONFIG.left.label,
   },
+  directionRatings: {
+    up: DEFAULT_DIRECTION_RATINGS.up,
+    right: DEFAULT_DIRECTION_RATINGS.right,
+    down: DEFAULT_DIRECTION_RATINGS.down,
+    left: DEFAULT_DIRECTION_RATINGS.left,
+  },
 };
 
 const SENSITIVITY_THRESHOLDS: Record<SwipeSensitivity, number> = {
@@ -31,6 +46,17 @@ const SENSITIVITY_THRESHOLDS: Record<SwipeSensitivity, number> = {
   balanced: 88,
   firm: 120,
 };
+
+function normalizeDirectionRatings(
+  raw?: Partial<Record<SwipeDirection, unknown>>,
+): Record<SwipeDirection, ReviewRating> {
+  return {
+    up: parseReviewRating(raw?.up) ?? DEFAULT_SETTINGS.directionRatings.up,
+    right: parseReviewRating(raw?.right) ?? DEFAULT_SETTINGS.directionRatings.right,
+    down: parseReviewRating(raw?.down) ?? DEFAULT_SETTINGS.directionRatings.down,
+    left: parseReviewRating(raw?.left) ?? DEFAULT_SETTINGS.directionRatings.left,
+  };
+}
 
 function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
   return {
@@ -54,80 +80,107 @@ function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
       down: parsed.directionLabels?.down?.trim() || DEFAULT_SETTINGS.directionLabels.down,
       left: parsed.directionLabels?.left?.trim() || DEFAULT_SETTINGS.directionLabels.left,
     },
+    directionRatings: normalizeDirectionRatings(parsed.directionRatings),
   };
 }
 
-function loadInitialSettings(): AppSettings {
-  if (typeof window === 'undefined') {
-    return structuredClone(DEFAULT_SETTINGS);
-  }
+function createSettingsSnapshot(source: AppSettings): AppSettings {
+  return {
+    hapticsEnabled: source.hapticsEnabled,
+    swipeSensitivity: source.swipeSensitivity,
+    showCompassHints: source.showCompassHints,
+    directionLabels: { ...source.directionLabels },
+    directionRatings: { ...source.directionRatings },
+  };
+}
 
+function applyNormalizedSettings(normalized: AppSettings): void {
+  settings.hapticsEnabled = normalized.hapticsEnabled;
+  settings.swipeSensitivity = normalized.swipeSensitivity;
+  settings.showCompassHints = normalized.showCompassHints;
+  settings.directionLabels.up = normalized.directionLabels.up;
+  settings.directionLabels.right = normalized.directionLabels.right;
+  settings.directionLabels.down = normalized.directionLabels.down;
+  settings.directionLabels.left = normalized.directionLabels.left;
+  settings.directionRatings.up = normalized.directionRatings.up;
+  settings.directionRatings.right = normalized.directionRatings.right;
+  settings.directionRatings.down = normalized.directionRatings.down;
+  settings.directionRatings.left = normalized.directionRatings.left;
+}
+
+function readLegacyLocalStorage(): Partial<AppSettings> | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return structuredClone(DEFAULT_SETTINGS);
-    return normalizeParsedSettings(JSON.parse(raw) as Partial<AppSettings>);
+    const raw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<AppSettings>;
   } catch {
-    return structuredClone(DEFAULT_SETTINGS);
+    return null;
   }
 }
 
-const settings = reactive<AppSettings>(loadInitialSettings());
-let isHydratingFromDb = false;
+const settings = reactive<AppSettings>(structuredClone(DEFAULT_SETTINGS));
+let isHydrating = false;
 
-export async function hydrateSettingsFromDb(): Promise<void> {
+export async function hydrateSettingsFromPreferences(): Promise<void> {
   try {
-    const stored = await getAppStateValue<Partial<AppSettings>>(DB_STATE_KEY);
-    if (!stored) {
-      await setAppStateValue(DB_STATE_KEY, {
-        hapticsEnabled: settings.hapticsEnabled,
-        swipeSensitivity: settings.swipeSensitivity,
-        showCompassHints: settings.showCompassHints,
-        directionLabels: { ...settings.directionLabels },
-      });
+    const stored = await getPreference<Partial<AppSettings>>(PREFERENCES_KEY);
+
+    if (stored) {
+      const normalized = normalizeParsedSettings(stored);
+      isHydrating = true;
+      applyNormalizedSettings(normalized);
+      isHydrating = false;
       return;
     }
 
-    const normalized = normalizeParsedSettings(stored);
-    isHydratingFromDb = true;
-    settings.hapticsEnabled = normalized.hapticsEnabled;
-    settings.swipeSensitivity = normalized.swipeSensitivity;
-    settings.showCompassHints = normalized.showCompassHints;
-    settings.directionLabels.up = normalized.directionLabels.up;
-    settings.directionLabels.right = normalized.directionLabels.right;
-    settings.directionLabels.down = normalized.directionLabels.down;
-    settings.directionLabels.left = normalized.directionLabels.left;
-    isHydratingFromDb = false;
-  } catch {
-    isHydratingFromDb = false;
+    // One-time migration from legacy localStorage if present
+    const legacy = readLegacyLocalStorage();
+    const initial = legacy ? normalizeParsedSettings(legacy) : createSettingsSnapshot(settings);
+
+    isHydrating = true;
+    applyNormalizedSettings(initial);
+    isHydrating = false;
+
+    await setPreference(PREFERENCES_KEY, initial);
+
+    if (legacy && typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        // Ignore storage cleanup errors.
+      }
+    }
+  } catch (error) {
+    isHydrating = false;
+    console.warn('[useSettings] Failed to hydrate preferences:', error);
   }
 }
 
 watch(
   settings,
   (next) => {
-    const snapshot: AppSettings = {
-      hapticsEnabled: next.hapticsEnabled,
-      swipeSensitivity: next.swipeSensitivity,
-      showCompassHints: next.showCompassHints,
-      directionLabels: { ...next.directionLabels },
-    };
-
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-      } catch {
-        // Ignore storage quota or private browsing errors.
-      }
-    }
-
-    if (!isHydratingFromDb) {
-      void setAppStateValue(DB_STATE_KEY, snapshot).catch(() => {
-        // Ignore transient write failures.
-      });
-    }
+    if (isHydrating) return;
+    const snapshot = createSettingsSnapshot(next);
+    void setPreference(PREFERENCES_KEY, snapshot).catch((error) => {
+      console.warn('[useSettings] Failed to save preferences:', error);
+    });
   },
   { deep: true },
 );
+
+export function getRatingForDirection(direction: SwipeDirection): ReviewRating {
+  return settings.directionRatings[direction];
+}
+
+export function getDirectionForRating(rating: ReviewRating): SwipeDirection {
+  for (const dir of DIRECTIONS) {
+    if (settings.directionRatings[dir] === rating) {
+      return dir;
+    }
+  }
+  return 'right';
+}
 
 export function useSettings() {
   const swipeThresholdPx = computed(() => SENSITIVITY_THRESHOLDS[settings.swipeSensitivity]);
@@ -140,7 +193,11 @@ export function useSettings() {
       settings.directionLabels.up !== DEFAULT_SETTINGS.directionLabels.up ||
       settings.directionLabels.right !== DEFAULT_SETTINGS.directionLabels.right ||
       settings.directionLabels.down !== DEFAULT_SETTINGS.directionLabels.down ||
-      settings.directionLabels.left !== DEFAULT_SETTINGS.directionLabels.left
+      settings.directionLabels.left !== DEFAULT_SETTINGS.directionLabels.left ||
+      settings.directionRatings.up !== DEFAULT_SETTINGS.directionRatings.up ||
+      settings.directionRatings.right !== DEFAULT_SETTINGS.directionRatings.right ||
+      settings.directionRatings.down !== DEFAULT_SETTINGS.directionRatings.down ||
+      settings.directionRatings.left !== DEFAULT_SETTINGS.directionRatings.left
     );
   });
 
@@ -149,6 +206,7 @@ export function useSettings() {
     const customLabel = settings.directionLabels[direction]?.trim();
     return {
       ...base,
+      rating: settings.directionRatings[direction],
       label: customLabel || base.label,
     };
   }
@@ -163,14 +221,22 @@ export function useSettings() {
     }
   }
 
+  function setDirectionRating(direction: SwipeDirection, rating: ReviewRating) {
+    const previousRating = settings.directionRatings[direction];
+    if (previousRating === rating) return;
+
+    // Keep the 1-4 mapping clean by swapping with whichever direction previously held this rating.
+    const conflictingDirection = DIRECTIONS.find(
+      (dir) => dir !== direction && settings.directionRatings[dir] === rating,
+    );
+    if (conflictingDirection) {
+      settings.directionRatings[conflictingDirection] = previousRating;
+    }
+    settings.directionRatings[direction] = rating;
+  }
+
   function resetSettings() {
-    settings.hapticsEnabled = DEFAULT_SETTINGS.hapticsEnabled;
-    settings.swipeSensitivity = DEFAULT_SETTINGS.swipeSensitivity;
-    settings.showCompassHints = DEFAULT_SETTINGS.showCompassHints;
-    settings.directionLabels.up = DEFAULT_SETTINGS.directionLabels.up;
-    settings.directionLabels.right = DEFAULT_SETTINGS.directionLabels.right;
-    settings.directionLabels.down = DEFAULT_SETTINGS.directionLabels.down;
-    settings.directionLabels.left = DEFAULT_SETTINGS.directionLabels.left;
+    applyNormalizedSettings(structuredClone(DEFAULT_SETTINGS));
   }
 
   return {
@@ -178,8 +244,11 @@ export function useSettings() {
     swipeThresholdPx,
     hasCustomChanges,
     getDirectionMeta,
+    getRatingForDirection,
+    getDirectionForRating,
     setDirectionLabel,
     normalizeDirectionLabel,
+    setDirectionRating,
     resetSettings,
   };
 }

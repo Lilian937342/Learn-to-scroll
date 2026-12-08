@@ -36,9 +36,4 @@ export const INITIAL_MIGRATION_STATEMENTS: string[] = [
     subjectId TEXT NOT NULL REFERENCES subjects(id),
     date INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER) * 1000)
   );`,
-  `CREATE TABLE IF NOT EXISTS app_state (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-  );`,
 ];
