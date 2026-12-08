@@ -1,6 +1,9 @@
 import { updateSubjectStateJson } from '@/db/repositories/subjects';
 import { LocalDatabase, type LocalSqlMethod } from '@/services/localDatabase';
 import { requestHandler, toPlainClone } from '@/services/requestHandler';
+import type { ReviewRating } from '@/types/card';
+
+export type { ReviewRating };
 
 export type WorkerBridgeStatus = 'idle' | 'ready' | 'reloading' | 'error' | 'disposed';
 
@@ -400,10 +403,14 @@ export class AlgorithmBridge {
     return cards;
   }
 
-  async reviewCard(card: Card, dir: string, meta?: Partial<ReviewMetadata>): Promise<unknown> {
+  async reviewCard(
+    card: Card,
+    rating: ReviewRating,
+    meta?: Partial<ReviewMetadata>,
+  ): Promise<unknown> {
     return this.sendWorkerRequest('review', {
       card,
-      dir,
+      rating,
       flipped: meta?.flipped ?? false,
       isFlipped: meta?.isFlipped ?? false,
       flipCount: meta?.flipCount ?? 0,

@@ -1,18 +1,25 @@
 import { computed, markRaw, ref, shallowReactive, shallowRef } from 'vue';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { getDirectionForRating, getRatingForDirection } from '@/composables/useSettings';
 import { listActiveSubjectsWithSessions, type SubjectWithSessions } from '@/db/repositories/subjects';
 import { AlgorithmBridge, type Card, type ReviewMetadata } from '@/services/algoBridge';
 import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
 import { LocalDatabase } from '@/services/localDatabase';
 import { requestHandler, toPlainClone } from '@/services/requestHandler';
 import { ScrollerAlgorithm, type SubjectAlgo } from '@/services/ScrollAlgo';
-import { DIRECTIONS, type SwipeDirection } from '@/types/card';
+import {
+  DIRECTIONS,
+  parseReviewRating,
+  type ReviewRating,
+  type SwipeDirection,
+} from '@/types/card';
 
 export type CardSide = 'front' | 'back';
 
 export interface ScrollerSortedEntry {
   cardBridge: CardBridge;
   direction: SwipeDirection;
+  rating: ReviewRating;
   sortedAt: number;
   title: string;
   subjectName: string;
@@ -185,8 +192,8 @@ export class CardBridge {
     );
   }
 
-  async review(dir: string): Promise<unknown> {
-    return this.bridge.reviewCard(this.card, dir, this.getReviewMetadata());
+  async review(rating: ReviewRating): Promise<unknown> {
+    return this.bridge.reviewCard(this.card, rating, this.getReviewMetadata());
   }
 
   private replyToIframe(
@@ -281,20 +288,20 @@ export class CardBridge {
         if (isPlainRecord(payload.endState)) {
           this.card.endState = { ...(this.card.endState ?? {}), ...payload.endState };
         }
-        const dir =
-          typeof payload.dir === 'string'
-            ? payload.dir
-            : typeof payload.direction === 'string'
-              ? payload.direction
-              : typeof payload.rating === 'string'
-                ? payload.rating
-                : 'right';
+
+        const explicitRating = parseReviewRating(payload.rating);
+        const dirCandidate = payload.dir ?? payload.direction;
+        const explicitDirection = isSwipeDirection(dirCandidate) ? dirCandidate : null;
+        const rating: ReviewRating =
+          explicitRating ??
+          (explicitDirection ? getRatingForDirection(explicitDirection) : 3);
 
         try {
-          const result = await this.review(dir);
-          this.replyToIframe(requestId, { ok: true, result }, undefined, source);
-          if (payload.autoSwipe === true && isSwipeDirection(dir)) {
-            this.onRequestSwipe?.(dir, this);
+          const result = await this.review(rating);
+          this.replyToIframe(requestId, { ok: true, rating, result }, undefined, source);
+          if (payload.autoSwipe === true) {
+            const swipeDir = explicitDirection ?? getDirectionForRating(rating);
+            this.onRequestSwipe?.(swipeDir, this);
           }
         } catch (err) {
           this.replyToIframe(
@@ -310,12 +317,19 @@ export class CardBridge {
       case 'sort':
       case 'swipe':
       case 'card:request-sort': {
-        const dir = payload.direction ?? payload.dir;
-        if (isSwipeDirection(dir)) {
-          this.onRequestSwipe?.(dir, this);
+        const dirCandidate = payload.direction ?? payload.dir;
+        const parsedRating = parseReviewRating(payload.rating);
+        const resolvedDirection = isSwipeDirection(dirCandidate)
+          ? dirCandidate
+          : parsedRating !== null
+            ? getDirectionForRating(parsedRating)
+            : null;
+
+        if (resolvedDirection) {
+          this.onRequestSwipe?.(resolvedDirection, this);
           this.replyToIframe(requestId, { ok: true }, undefined, source);
         } else {
-          this.replyToIframe(requestId, null, 'Invalid swipe direction', source);
+          this.replyToIframe(requestId, null, 'Invalid swipe direction or rating', source);
         }
         return;
       }
@@ -711,9 +725,12 @@ export function useScroller() {
     queue.value = queue.value.slice(1);
     current.detachIframe();
 
+    const rating = getRatingForDirection(direction);
+
     const entry: ScrollerSortedEntry = markRaw({
       cardBridge: current,
       direction,
+      rating,
       sortedAt: Date.now(),
       title: current.title,
       subjectName: current.subjectName,
@@ -726,7 +743,7 @@ export function useScroller() {
 
     void triggerSortHaptic(direction);
 
-    void current.review(direction).catch((err) => {
+    void current.review(rating).catch((err) => {
       console.error(`[useScroller] Review failed for card "${current.id}":`, err);
     });
 

@@ -46,7 +46,7 @@ async function migrateLegacyTablesIfNeeded(): Promise<void> {
     REQUIRED_SESSION_COLUMNS.some((col) => !sessionCols.includes(col));
 
   if (hasLegacySubjects) {
-    // Drop incompatible pre-refactor tables (preserving app_state settings)
+    // Drop incompatible pre-refactor tables before recreating schema
     await executeDdlStatements([
       'DROP TABLE IF EXISTS sessions;',
       'DROP TABLE IF EXISTS subjects;',

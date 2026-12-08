@@ -30,12 +30,6 @@ export const sessionsTable = sqliteTable('sessions', {
     .default(sql`(CAST(strftime('%s','now') AS INTEGER) * 1000)`),
 });
 
-export const appStateTable = sqliteTable('app_state', {
-  key: text('key').primaryKey(),
-  value: text('value').notNull(),
-  updatedAt: integer('updated_at').notNull(),
-});
-
 export const subjectsRelations = relations(subjectsTable, ({ many }) => ({
   sessions: many(sessionsTable),
 }));
@@ -48,7 +42,6 @@ export const sessionsRelations = relations(sessionsTable, ({ one }) => ({
 }));
 
 export const schema = {
-  appState: appStateTable,
   subjects: subjectsTable,
   sessions: sessionsTable,
   subjectsRelations,
@@ -59,5 +52,4 @@ export type SubjectRow = typeof subjectsTable.$inferSelect;
 export type NewSubjectRow = typeof subjectsTable.$inferInsert;
 export type SessionRow = typeof sessionsTable.$inferSelect;
 export type NewSessionRow = typeof sessionsTable.$inferInsert;
-export type AppStateRow = typeof appStateTable.$inferSelect;
 
