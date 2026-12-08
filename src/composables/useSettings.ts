@@ -18,10 +18,13 @@ export interface AppSettings {
   showCompassHints: boolean;
   directionLabels: Record<SwipeDirection, string>;
   directionRatings: Record<SwipeDirection, ReviewRating>;
+  devServerUrl: string;
 }
 
 const PREFERENCES_KEY = 'app_settings';
 const LEGACY_STORAGE_KEY = 'quadsort:settings:v1';
+
+export const DEFAULT_DEV_SERVER_URL = 'http://10.70.182.55:8081/';
 
 const DEFAULT_SETTINGS: AppSettings = {
   hapticsEnabled: true,
@@ -39,6 +42,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     down: DEFAULT_DIRECTION_RATINGS.down,
     left: DEFAULT_DIRECTION_RATINGS.left,
   },
+  devServerUrl: DEFAULT_DEV_SERVER_URL,
 };
 
 const SENSITIVITY_THRESHOLDS: Record<SwipeSensitivity, number> = {
@@ -81,6 +85,10 @@ function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
       left: parsed.directionLabels?.left?.trim() || DEFAULT_SETTINGS.directionLabels.left,
     },
     directionRatings: normalizeDirectionRatings(parsed.directionRatings),
+    devServerUrl:
+      typeof parsed.devServerUrl === 'string' && parsed.devServerUrl.trim()
+        ? parsed.devServerUrl.trim()
+        : DEFAULT_SETTINGS.devServerUrl,
   };
 }
 
@@ -91,6 +99,7 @@ function createSettingsSnapshot(source: AppSettings): AppSettings {
     showCompassHints: source.showCompassHints,
     directionLabels: { ...source.directionLabels },
     directionRatings: { ...source.directionRatings },
+    devServerUrl: source.devServerUrl,
   };
 }
 
@@ -106,6 +115,7 @@ function applyNormalizedSettings(normalized: AppSettings): void {
   settings.directionRatings.right = normalized.directionRatings.right;
   settings.directionRatings.down = normalized.directionRatings.down;
   settings.directionRatings.left = normalized.directionRatings.left;
+  settings.devServerUrl = normalized.devServerUrl;
 }
 
 function readLegacyLocalStorage(): Partial<AppSettings> | null {
@@ -197,9 +207,14 @@ export function useSettings() {
       settings.directionRatings.up !== DEFAULT_SETTINGS.directionRatings.up ||
       settings.directionRatings.right !== DEFAULT_SETTINGS.directionRatings.right ||
       settings.directionRatings.down !== DEFAULT_SETTINGS.directionRatings.down ||
-      settings.directionRatings.left !== DEFAULT_SETTINGS.directionRatings.left
+      settings.directionRatings.left !== DEFAULT_SETTINGS.directionRatings.left ||
+      settings.devServerUrl !== DEFAULT_SETTINGS.devServerUrl
     );
   });
+
+  function setDevServerUrl(value: string) {
+    settings.devServerUrl = value.trim();
+  }
 
   function getDirectionMeta(direction: SwipeDirection): DirectionMeta {
     const base = DIRECTION_CONFIG[direction];
@@ -249,6 +264,7 @@ export function useSettings() {
     setDirectionLabel,
     normalizeDirectionLabel,
     setDirectionRating,
+    setDevServerUrl,
     resetSettings,
   };
 }

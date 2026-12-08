@@ -30,7 +30,9 @@ let removeBackInterceptor: (() => void) | null = null;
 watch(
   () => scroller.ready.value,
   async (isReady) => {
-    if (!isReady || !scroller.algorithm.value) return;
+    if (!isReady) return;
+    if (scroller.isTestSession.value) return;
+    if (!scroller.algorithm.value) return;
     if (scroller.queue.value.length > 0) return;
 
     try {
@@ -41,6 +43,14 @@ watch(
   },
   { immediate: true },
 );
+
+async function handleExitTestSession() {
+  try {
+    await scroller.exitTestSession();
+  } catch (err) {
+    console.error('[DeckView] Failed to exit test session:', err);
+  }
+}
 
 function handleTriggerSort(direction: SwipeDirection) {
   if (scroller.visibleCards.value.length === 0) return;
@@ -140,6 +150,10 @@ onBeforeUnmount(() => {
 
         <!-- Zone 2: Quiet inline progress summary on desktop -->
         <div class="hidden items-center gap-2 text-xs text-[#63635E] md:flex">
+          <template v-if="scroller.isTestSession.value">
+            <span class="font-semibold text-[#1D4ED8]">Test session</span>
+            <span aria-hidden="true">·</span>
+          </template>
           <span v-if="scroller.currentSubject.value" class="font-medium text-[#141413]">
             {{ scroller.currentSubject.value.name || scroller.currentSubject.value.id }}
           </span>
@@ -158,6 +172,16 @@ onBeforeUnmount(() => {
 
         <!-- Zone 3: Contextual actions + Decks & Settings navigation -->
         <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            v-if="scroller.isTestSession.value"
+            type="button"
+            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-xs font-medium text-[#1D4ED8] transition-colors hover:bg-[#DBEAFE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
+            @click="handleExitTestSession"
+          >
+            <X class="h-3.5 w-3.5 shrink-0" />
+            <span>Exit test</span>
+          </button>
+
           <button
             v-if="scroller.canUndo.value"
             type="button"

@@ -90,6 +90,7 @@ async function loadCardBundle() {
     const bundle = await generateCardBlobs({
       directory: Directory.Data,
       path: props.card.card.versoPath,
+      subjectRoot: props.card.bridge.rootPath ?? undefined,
     });
 
     if (currentToken !== loadToken) return;

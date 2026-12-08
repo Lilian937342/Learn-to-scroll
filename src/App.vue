@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterView, useRouter } from 'vue-router';
+import ImportNotificationBar from '@/components/ImportNotificationBar.vue';
 import { useScroller } from '@/composables/useScroller';
 import { initSample } from '@/services/sandbox';
 
@@ -42,4 +43,5 @@ onBeforeUnmount(() => {
       <component :is="Component" />
     </Transition>
   </RouterView>
+  <ImportNotificationBar />
 </template>

@@ -6,6 +6,7 @@ import { AlgorithmBridge, type Card, type ReviewMetadata } from '@/services/algo
 import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
 import { LocalDatabase } from '@/services/localDatabase';
 import { requestHandler, toPlainClone } from '@/services/requestHandler';
+import { DEV_SERVER_ROOT, DEV_SERVER_SUBJECT_ID } from '@/services/sandbox';
 import { ScrollerAlgorithm, type SubjectAlgo } from '@/services/ScrollAlgo';
 import {
   DIRECTIONS,
@@ -387,6 +388,9 @@ const VISIBLE_DEPTH = 4;
 const queue = shallowRef<CardBridge[]>([]);
 const algorithm = shallowRef<ScrollerAlgorithm | null>(null);
 const workers = shallowRef<Record<string, AlgorithmBridge>>({});
+const testBridge = shallowRef<AlgorithmBridge | null>(null);
+const isTestSession = ref<boolean>(false);
+const testSessionServerUrl = ref<string | null>(null);
 const ready = ref<boolean>(false);
 const loading = ref<boolean>(false);
 const error = ref<string | null>(null);
@@ -433,6 +437,9 @@ function validateMessage(raw: unknown): ValidatedMessage | null {
 }
 
 function findBridgeByKey(key: string): AlgorithmBridge | null {
+  if (testBridge.value && (testBridge.value.id === key || testBridge.value.subjectId === key)) {
+    return testBridge.value;
+  }
   if (workers.value[key]) return workers.value[key];
   for (const bridge of Object.values(workers.value)) {
     if (bridge.id === key || bridge.subjectId === key) {
@@ -578,7 +585,15 @@ async function initializeSubjectRuntime(
   return { subjectAlgo, bridge };
 }
 
+function disposeTestBridge(): void {
+  if (testBridge.value) {
+    testBridge.value.dispose();
+    testBridge.value = null;
+  }
+}
+
 function disposeAllWorkers(): void {
+  disposeTestBridge();
   for (const bridge of Object.values(workers.value)) {
     bridge.dispose();
   }
@@ -599,9 +614,25 @@ export function onCardRequestedSwipe(
 export function useScroller() {
   const visibleCards = computed(() => queue.value.slice(0, VISIBLE_DEPTH));
   const topCard = computed<CardBridge | null>(() => queue.value[0] ?? null);
-  const currentSubject = computed<SubjectAlgo | null>(
-    () => algorithm.value?.currentSubject ?? null,
-  );
+  const currentSubject = computed<SubjectAlgo | null>(() => {
+    if (isTestSession.value && testBridge.value) {
+      return {
+        id: DEV_SERVER_SUBJECT_ID,
+        name: 'Server Test Deck',
+        description: testSessionServerUrl.value ?? 'Pulled from local dev server',
+        root: DEV_SERVER_ROOT,
+        sessionDurationMs: 15 * 60_000,
+        timeProportion: 1,
+        sessionProportion: 1,
+        lambda: 0.5,
+        totalTime: 0,
+        totalSession: 0,
+        currentDebt: 0,
+        bridge: testBridge.value,
+      };
+    }
+    return algorithm.value?.currentSubject ?? null;
+  });
   const totalSorted = computed(() => history.value.length);
   const canUndo = computed(() => history.value.length > 0);
   const lastAction = computed<ScrollerSortedEntry | null>(() => history.value[0] ?? null);
@@ -665,7 +696,9 @@ export function useScroller() {
       return queue.value;
     }
 
-    const currentBridge = algorithm.value?.currentSubject?.bridge;
+    const currentBridge = isTestSession.value
+      ? testBridge.value
+      : (algorithm.value?.currentSubject?.bridge ?? null);
     if (!currentBridge) {
       queue.value = [];
       return [];
@@ -706,6 +739,10 @@ export function useScroller() {
   }
 
   async function startSessionAndLoadQueue(forceNext = false): Promise<void> {
+    if (isTestSession.value) {
+      await updateQueue();
+      return;
+    }
     if (!algorithm.value) return;
     if (forceNext && algorithm.value.currentSession) {
       algorithm.value.endSession();
@@ -716,6 +753,68 @@ export function useScroller() {
       return;
     }
     await updateQueue();
+  }
+
+  async function startTestSession(serverUrl?: string): Promise<void> {
+    loading.value = true;
+    error.value = null;
+
+    try {
+      ensureWindowMessageListener();
+      disposeTestBridge();
+
+      const [workerBlob, localDb] = await Promise.all([
+        readWorkerBlob(DEV_SERVER_ROOT),
+        openSubjectLocalDatabase(DEV_SERVER_ROOT),
+      ]);
+
+      if (!workerBlob) {
+        await localDb?.close();
+        throw new Error(
+          'No dev server deck pulled yet. Click "Pull from server" before starting a test session.',
+        );
+      }
+
+      const bridge = markRaw(
+        new AlgorithmBridge(workerBlob, localDb, {
+          rootPath: DEV_SERVER_ROOT,
+          subjectId: DEV_SERVER_SUBJECT_ID,
+          subjectName: 'Server Test Deck',
+          initialState: {},
+          onMessageEvent: messageHandler,
+          onWorkerError: (err) => {
+            error.value = `Test server worker error: ${err.message}`;
+          },
+        }),
+      );
+
+      testBridge.value = bridge;
+      isTestSession.value = true;
+      testSessionServerUrl.value = serverUrl ?? testSessionServerUrl.value;
+      resetHistory();
+      ready.value = true;
+
+      await updateQueue();
+    } catch (err) {
+      disposeTestBridge();
+      isTestSession.value = false;
+      error.value = err instanceof Error ? err.message : 'Failed to start test session.';
+      throw err;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function exitTestSession(): Promise<void> {
+    if (!isTestSession.value) return;
+    disposeTestBridge();
+    isTestSession.value = false;
+    testSessionServerUrl.value = null;
+    resetHistory();
+    activeCardsById.clear();
+    queue.value = [];
+    await initSubjects();
+    await startSessionAndLoadQueue(true);
   }
 
   async function swipeTopCard(direction: SwipeDirection): Promise<ScrollerSortedEntry | null> {
@@ -747,10 +846,16 @@ export function useScroller() {
       console.error(`[useScroller] Review failed for card "${current.id}":`, err);
     });
 
-    if (queue.value.length === 0 && algorithm.value) {
-      void startSessionAndLoadQueue(true).catch((err) => {
-        console.error('[useScroller] Failed to advance to next session:', err);
-      });
+    if (queue.value.length === 0) {
+      if (isTestSession.value && testBridge.value) {
+        void updateQueue().catch((err) => {
+          console.error('[useScroller] Failed to refresh test session queue:', err);
+        });
+      } else if (algorithm.value) {
+        void startSessionAndLoadQueue(true).catch((err) => {
+          console.error('[useScroller] Failed to advance to next session:', err);
+        });
+      }
     }
 
     return entry;
@@ -787,7 +892,9 @@ export function useScroller() {
   }
 
   async function reloadCurrentWorker(): Promise<void> {
-    const bridge = algorithm.value?.currentSubject?.bridge;
+    const bridge = isTestSession.value
+      ? testBridge.value
+      : (algorithm.value?.currentSubject?.bridge ?? null);
     if (!bridge) return;
     error.value = null;
     await bridge.reload({ resetAttempts: true });
@@ -805,6 +912,8 @@ export function useScroller() {
   function dispose(): void {
     disposeAllWorkers();
     algorithm.value = null;
+    isTestSession.value = false;
+    testSessionServerUrl.value = null;
     ready.value = false;
   }
 
@@ -815,6 +924,8 @@ export function useScroller() {
     currentSubject,
     algorithm,
     workers,
+    isTestSession,
+    testSessionServerUrl,
     ready,
     loading,
     error,
@@ -826,6 +937,8 @@ export function useScroller() {
     lastAction,
     initSubjects,
     startSessionAndLoadQueue,
+    startTestSession,
+    exitTestSession,
     updateQueue,
     swipeTopCard,
     undoLastSwipe,

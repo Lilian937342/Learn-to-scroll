@@ -6,9 +6,15 @@ import {
   normalizeDataRelativePath,
 } from '@/services/dataServiceWorker';
 
+export const DEFAULT_MAX_ANCESTOR_DEPTH = 2;
+
 export interface IframeRoot {
   directory: Directory;
   path: string;
+  /** Optional subject root boundary (e.g. `subjects/my-deck`) that `../` traversal may never escape. */
+  subjectRoot?: string;
+  /** Maximum number of `../` ancestor directory levels allowed above the card folder (default: 2). */
+  maxAncestorDepth?: number;
 }
 
 export interface LoadedCardBlobs {
@@ -21,37 +27,87 @@ interface DiscoveredEntries {
   mode: 'single' | 'flip';
   frontHtml: string;
   backHtml: string | null;
+  resolvedDir: string;
+}
+
+export interface ConfinedPathOptions {
+  maxAncestorDepth?: number;
+  boundaryRoot?: string;
+}
+
+function inferSubjectRoot(basePath: string, explicitRoot?: string): string {
+  if (explicitRoot && explicitRoot.trim()) {
+    return normalizeDataRelativePath(explicitRoot);
+  }
+  const parts = normalizeDataRelativePath(basePath).split('/').filter(Boolean);
+  if (parts[0] === 'subjects' && parts.length >= 2) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return parts.length > 1 ? parts.slice(0, -1).join('/') : parts.join('/');
 }
 
 /**
- * Resolves a relative asset reference strictly within `baseDir` (blocking path traversal
- * and external/unsafe URL schemes like `javascript:` or `http:`).
+ * Resolves a relative asset reference from `baseDir`, permitting controlled `../` traversal
+ * up to `maxAncestorDepth` ancestor directories while strictly blocking escapes above either
+ * the ancestor limit or `boundaryRoot`, as well as absolute or external URL schemes.
  */
-function resolveConfinedPath(baseDir: string, relativeRef: string): string | null {
+export function resolveConfinedPath(
+  baseDir: string,
+  relativeRef: string,
+  options: ConfinedPathOptions = {},
+): string | null {
   const cleaned = relativeRef.split('?')[0].split('#')[0].trim();
-  if (!cleaned || /^(https?:|data:|javascript:|mailto:|blob:|\/\/)/i.test(cleaned)) {
+  if (
+    !cleaned ||
+    cleaned.startsWith('/') ||
+    /^(https?:|data:|javascript:|mailto:|blob:|file:|\/\/)/i.test(cleaned)
+  ) {
     return null;
   }
 
-  const baseParts = baseDir ? baseDir.split('/').filter(Boolean) : [];
+  const normalizedBase = normalizeDataRelativePath(baseDir);
+  const baseParts = normalizedBase ? normalizedBase.split('/').filter(Boolean) : [];
+  const boundaryParts = options.boundaryRoot
+    ? normalizeDataRelativePath(options.boundaryRoot).split('/').filter(Boolean)
+    : [];
+
+  const maxAncestors = Math.max(
+    0,
+    Math.floor(options.maxAncestorDepth ?? DEFAULT_MAX_ANCESTOR_DEPTH),
+  );
+
+  // Never allow ascending more than `maxAncestors` levels above `baseDir`,
+  // and never allow ascending above `boundaryRoot` (the subject root folder).
+  const minDepth = Math.max(boundaryParts.length, Math.max(0, baseParts.length - maxAncestors));
+
   const relParts = cleaned.replace(/\\/g, '/').split('/').filter(Boolean);
   const stack = [...baseParts];
 
   for (const part of relParts) {
     if (part === '.') continue;
     if (part === '..') {
-      if (stack.length <= baseParts.length) return null;
+      if (stack.length <= minDepth) {
+        return null;
+      }
       stack.pop();
     } else {
       stack.push(part);
     }
   }
 
-  const resolved = stack.join('/');
-  if (baseDir && resolved !== baseDir && !resolved.startsWith(`${baseDir}/`)) {
+  if (stack.length < minDepth) {
     return null;
   }
-  return resolved || null;
+
+  if (boundaryParts.length > 0) {
+    for (let i = 0; i < boundaryParts.length; i += 1) {
+      if (stack[i] !== boundaryParts[i]) {
+        return null;
+      }
+    }
+  }
+
+  return stack.join('/') || null;
 }
 
 function ensureTrailingSlash(url: string): string {
@@ -143,10 +199,10 @@ async function tryReadUtf8File(directory: Directory, path: string): Promise<stri
   }
 }
 
-async function readCardEntryHtmls(
+async function readCardEntryHtmlsInDir(
   directory: Directory,
   basePath: string,
-): Promise<DiscoveredEntries> {
+): Promise<DiscoveredEntries | null> {
   let fileNames: Set<string> | null = null;
   try {
     const listing = await Filesystem.readdir({ directory, path: basePath });
@@ -160,23 +216,18 @@ async function readCardEntryHtmls(
   if (fileNames) {
     const hasBack = fileNames.has('back.html');
     const frontFile = frontCandidates.find((name) => fileNames!.has(name));
-
-    if (!frontFile) {
-      throw new Error(
-        `No front.html, app.html, or index.html found in "${basePath}".`,
-      );
-    }
+    if (!frontFile) return null;
 
     if (hasBack) {
       const [frontHtml, backHtml] = await Promise.all([
         readUtf8File(directory, `${basePath}/${frontFile}`),
         readUtf8File(directory, `${basePath}/back.html`),
       ]);
-      return { mode: 'flip', frontHtml, backHtml };
+      return { mode: 'flip', frontHtml, backHtml, resolvedDir: basePath };
     }
 
     const frontHtml = await readUtf8File(directory, `${basePath}/${frontFile}`);
-    return { mode: 'single', frontHtml, backHtml: null };
+    return { mode: 'single', frontHtml, backHtml: null, resolvedDir: basePath };
   }
 
   // Fallback direct probes in parallel
@@ -188,15 +239,35 @@ async function readCardEntryHtmls(
   ]);
 
   const frontHtml = frontProbe ?? appProbe ?? indexProbe;
-  if (frontHtml === null) {
-    throw new Error(`No front.html, app.html, or index.html found in "${basePath}".`);
-  }
+  if (frontHtml === null) return null;
 
   if (backProbe !== null) {
-    return { mode: 'flip', frontHtml, backHtml: backProbe };
+    return { mode: 'flip', frontHtml, backHtml: backProbe, resolvedDir: basePath };
   }
 
-  return { mode: 'single', frontHtml, backHtml: null };
+  return { mode: 'single', frontHtml, backHtml: null, resolvedDir: basePath };
+}
+
+async function readCardEntryHtmls(
+  directory: Directory,
+  basePath: string,
+  subjectRoot: string,
+): Promise<DiscoveredEntries> {
+  const direct = await readCardEntryHtmlsInDir(directory, basePath);
+  if (direct) return direct;
+
+  // Fallback for decks storing card apps under `<subjectRoot>/models/<modelName>`
+  // when the algorithm returned `<modelName>` instead of `models/<modelName>`.
+  if (subjectRoot && basePath.startsWith(`${subjectRoot}/`)) {
+    const relativeSubpath = basePath.slice(subjectRoot.length + 1);
+    if (relativeSubpath && !relativeSubpath.startsWith('models/')) {
+      const modelsCandidate = `${subjectRoot}/models/${relativeSubpath}`;
+      const fromModels = await readCardEntryHtmlsInDir(directory, modelsCandidate);
+      if (fromModels) return fromModels;
+    }
+  }
+
+  throw new Error(`No front.html, app.html, or index.html found in "${basePath}".`);
 }
 
 interface ExtractedRef {
@@ -210,12 +281,13 @@ function extractLocalRefs(
   basePath: string,
   regex: RegExp,
   hrefGroupIndex: number,
+  pathOptions: ConfinedPathOptions,
 ): ExtractedRef[] {
   const items: ExtractedRef[] = [];
   for (const match of html.matchAll(regex)) {
     const ref = match[hrefGroupIndex];
     if (!ref) continue;
-    const resolved = resolveConfinedPath(basePath, ref);
+    const resolved = resolveConfinedPath(basePath, ref, pathOptions);
     if (!resolved) continue;
     items.push({
       fullMatch: match[0],
@@ -226,7 +298,11 @@ function extractLocalRefs(
   return items;
 }
 
-function collectRefs(html: string, basePath: string): {
+function collectRefs(
+  html: string,
+  basePath: string,
+  pathOptions: ConfinedPathOptions,
+): {
   styleRefs: ExtractedRef[];
   scriptRefs: ExtractedRef[];
 } {
@@ -236,12 +312,14 @@ function collectRefs(html: string, basePath: string): {
       basePath,
       /<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']stylesheet["'][^>]*\/?>/gi,
       1,
+      pathOptions,
     ),
     ...extractLocalRefs(
       html,
       basePath,
       /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi,
       1,
+      pathOptions,
     ),
   ];
 
@@ -250,17 +328,20 @@ function collectRefs(html: string, basePath: string): {
     basePath,
     /<script\b([^>]*)src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
     2,
+    pathOptions,
   );
 
   return { styleRefs, scriptRefs };
 }
+
 const BASE_STYLES = `
 html {
   overflow: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
-`
+`;
+
 function applyInlinedAssets(
   rawHtml: string,
   baseUrl: string,
@@ -291,7 +372,11 @@ function applyInlinedAssets(
   if (flipSide) {
     html = injectFlipScript(html, flipSide);
   }
-  html = html.replace("</html>", `<style>${BASE_STYLES}</style></html>`)
+  if (/<\/html>/i.test(html)) {
+    html = html.replace(/<\/html>/i, (match) => `<style>${BASE_STYLES}</style>${match}`);
+  } else {
+    html = `${html}<style>${BASE_STYLES}</style>`;
+  }
   return new Blob([html], { type: 'text/html;charset=utf-8' });
 }
 
@@ -303,8 +388,8 @@ function applyInlinedAssets(
  */
 export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
   const basePath = normalizeDataRelativePath(root.path);
-  const parentDir = basePath.split('/').slice(0, -1).join('/');
-  const mediaPath = parentDir ? `${parentDir}/media` : 'media';
+  const subjectRoot = inferSubjectRoot(basePath, root.subjectRoot);
+  const mediaPath = subjectRoot ? `${subjectRoot}/media` : 'media';
 
   if (Capacitor.isNativePlatform()) {
     const uri = await Filesystem.getUri({
@@ -321,7 +406,8 @@ export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
 /**
  * Loads either a single-sided card (`app.html` / `index.html` / `front.html`) or a two-sided
  * flippable card (`front.html` + `back.html`), reading shared local CSS and JS in parallel
- * once and injecting `<base href="...">` pointing to the subject's media folder.
+ * once (supporting bounded `../` relative paths up to `maxAncestorDepth` within the subject
+ * root) and injecting `<base href="...">` pointing to the subject's media folder.
  */
 export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlobs> {
   const basePath = normalizeDataRelativePath(root.path);
@@ -329,13 +415,22 @@ export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlo
     throw new Error('Cannot generate iframe blob: empty webapp path.');
   }
 
+  const subjectRoot = inferSubjectRoot(basePath, root.subjectRoot);
+  const pathOptions: ConfinedPathOptions = {
+    maxAncestorDepth: root.maxAncestorDepth ?? DEFAULT_MAX_ANCESTOR_DEPTH,
+    boundaryRoot: subjectRoot,
+  };
+
   const [baseUrl, entries] = await Promise.all([
     resolveIframeBaseUrl(root),
-    readCardEntryHtmls(root.directory, basePath),
+    readCardEntryHtmls(root.directory, basePath, subjectRoot),
   ]);
 
-  const frontRefs = collectRefs(entries.frontHtml, basePath);
-  const backRefs = entries.backHtml ? collectRefs(entries.backHtml, basePath) : null;
+  const effectiveDir = entries.resolvedDir;
+  const frontRefs = collectRefs(entries.frontHtml, effectiveDir, pathOptions);
+  const backRefs = entries.backHtml
+    ? collectRefs(entries.backHtml, effectiveDir, pathOptions)
+    : null;
 
   const uniqueTextPaths = Array.from(
     new Set([

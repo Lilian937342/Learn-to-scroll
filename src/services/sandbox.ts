@@ -1,16 +1,58 @@
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { eq } from 'drizzle-orm';
+import {
+  startServerMediaBackgroundSync,
+  type ServerMediaFileSpec,
+} from '@/composables/useImportJobs';
 import { db, initDatabase } from '@/db/client';
 import { subjectsTable } from '@/db/schema';
 import { getSqlJs } from '@/services/localDatabase';
 
-const DEV_LAN_SERVER_URL = 'http://10.70.182.55:8081/';
-const FETCH_TIMEOUT_MS = 1800;
+export const DEV_SERVER_SUBJECT_ID = '__dev_server__';
+export const DEV_SERVER_ROOT = 'subjects/__dev_server__';
+
+const DIRECTORY_FETCH_TIMEOUT_MS = 6000;
+const FILE_FETCH_TIMEOUT_MS = 45000;
+
+const ALLOWED_FILE_EXTENSIONS =
+  /\.(js|mjs|cjs|sqlite|sqlite3|db|html|htm|ts|css|json|svg|png|jpg|jpeg|webp|gif|avif|mp3|ogg|wav|m4a|mp4|webm|woff|woff2|ttf|otf|txt|md)$/i;
+const BINARY_FILE_EXTENSIONS =
+  /\.(sqlite|sqlite3|db|png|jpg|jpeg|webp|gif|avif|mp3|ogg|wav|m4a|mp4|webm|woff|woff2|ttf|otf)$/i;
 
 interface DiscoveredEntry {
   type: 'file' | 'dir';
   url: string;
-  path: string;
+  relativePath: string;
+}
+
+export interface ServerPullResult {
+  serverUrl: string;
+  root: string;
+  coreFileCount: number;
+  mediaFileCount: number;
+  mediaJobId: string | null;
+  dbFileName: string | null;
+}
+
+export function normalizeServerUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('Enter a dev server URL first (e.g. http://192.168.0.45:8081/).');
+  }
+
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withProtocol);
+  } catch {
+    throw new Error(`Invalid server URL: "${raw}"`);
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Server URL must use http:// or https://.');
+  }
+
+  const normalized = parsed.toString();
+  return normalized.endsWith('/') ? normalized : `${normalized}/`;
 }
 
 function encodeBase64(bytes: Uint8Array): string {
@@ -22,7 +64,7 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -32,89 +74,234 @@ async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Prom
   }
 }
 
-async function copyFromServer(
-  { directory, path }: { directory: Directory; path: string },
-  url: string,
-): Promise<boolean> {
+async function discoverDirectoryListing(
+  dirUrl: string,
+  relativePrefix: string,
+): Promise<DiscoveredEntry[]> {
   let response: Response;
   try {
-    response = await fetchWithTimeout(url);
-  } catch {
-    return false;
+    response = await fetchWithTimeout(dirUrl, DIRECTORY_FETCH_TIMEOUT_MS);
+  } catch (err) {
+    const reason = err instanceof Error && err.name === 'AbortError' ? 'Timed out' : 'Unreachable';
+    throw new Error(`${reason} connecting to ${dirUrl}`);
   }
 
-  if (!response.ok) return false;
-  // Clear directory
-  try{
-  const listing = await Filesystem.readdir({ directory, path }).catch(() => ({ files: [] }));
-  await Promise.all(
-    listing.files.map((entry) =>
-      Filesystem.deleteFile({ directory, path: `${path}${entry.name}` }).catch(() => {}),
-    ),
-  );} catch(e){}
+  if (!response.ok) {
+    throw new Error(`Server returned HTTP ${response.status} for ${dirUrl}`);
+  }
 
   const html = await response.text();
-  const hrefs = html.matchAll(/href="([^"]+)"/g);
+  const hrefs = html.matchAll(/href=["']([^"']+)["']/gi);
+  const seen = new Set<string>();
   const entries: DiscoveredEntry[] = [];
 
   for (const href of hrefs) {
     const link = href[1];
-    if (!link || link.startsWith('http') || link.startsWith('/') || link.startsWith('..')) continue;
-    const cleaned = link.replace(/^\.\//, '').trim();
-    if (!cleaned || cleaned.includes('..')) continue;
+    if (
+      !link ||
+      link.startsWith('http://') ||
+      link.startsWith('https://') ||
+      link.startsWith('/') ||
+      link.startsWith('..') ||
+      link.startsWith('?') ||
+      link.startsWith('#')
+    ) {
+      continue;
+    }
 
-    const linkUrl = new URL(cleaned, url).toString();
-    if (/\.(js|sqlite|sqlite3|db|html|ts|css|json|svg|png|jpg|jpeg|webp|gif|mp3|ogg|wav|woff2)$/i.test(cleaned)) {
-      entries.push({ type: 'file', url: linkUrl, path: cleaned });
-    } else if (cleaned.endsWith('/')) {
-      entries.push({ type: 'dir', url: linkUrl, path: cleaned });
+    const cleaned = decodeURIComponent(link.replace(/^\.\//, '').split('?')[0].split('#')[0]).trim();
+    if (!cleaned || cleaned.includes('..') || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+
+    const linkUrl = new URL(link, dirUrl).toString();
+    const relPath = relativePrefix ? `${relativePrefix}${cleaned}` : cleaned;
+
+    if (cleaned.endsWith('/')) {
+      entries.push({ type: 'dir', url: linkUrl, relativePath: relPath });
+    } else if (ALLOWED_FILE_EXTENSIONS.test(cleaned)) {
+      entries.push({ type: 'file', url: linkUrl, relativePath: relPath });
     }
   }
 
-  const fileEntries = entries.filter((e) => e.type === 'file');
-  const dirEntries = entries.filter((e) => e.type === 'dir');
-  console.log("Fetching", fileEntries.length, "files and", dirEntries.length, "directories from", url)
-  // Download files in parallel
-  await Promise.all(
-    fileEntries.map(async (file,i) => {
-      const fileResponse = await fetchWithTimeout(file.url, 50000);
-      if (!fileResponse.ok) {
-        throw new Error(`Failed to fetch ${file.url} (${i}): ${fileResponse.status}`);
-      }
-      console.log("Preparing", file.path, "from", file.url)
-      const targetPath = `${path}${file.path}`;
-      if (/\.(sqlite|sqlite3|db|png|jpg|jpeg|webp|gif|mp3|ogg|wav|woff2)$/i.test(file.path)) {
-        const bytes = new Uint8Array(await fileResponse.arrayBuffer());
-        await Filesystem.writeFile({
-          directory,
-          path: targetPath,
-          data: encodeBase64(bytes),
-          recursive: true,
-        });
+  return entries;
+}
+
+async function crawlServerTree(
+  dirUrl: string,
+  relativePrefix = '',
+  depth = 0,
+): Promise<{ coreFiles: ServerMediaFileSpec[]; mediaFiles: ServerMediaFileSpec[] }> {
+  if (depth > 6) {
+    return { coreFiles: [], mediaFiles: [] };
+  }
+
+  const entries = await discoverDirectoryListing(dirUrl, relativePrefix);
+  const coreFiles: ServerMediaFileSpec[] = [];
+  const mediaFiles: ServerMediaFileSpec[] = [];
+
+  const dirsToRecurse: DiscoveredEntry[] = [];
+
+  for (const entry of entries) {
+    if (entry.type === 'file') {
+      const spec: ServerMediaFileSpec = {
+        url: entry.url,
+        relativePath: entry.relativePath,
+      };
+      if (entry.relativePath.startsWith('media/')) {
+        mediaFiles.push(spec);
       } else {
-        const text = await fileResponse.text();
-        await Filesystem.writeFile({
-          directory,
-          path: targetPath,
-          data: text,
-          recursive: true,
-          encoding: Encoding.UTF8,
-        });
+        coreFiles.push(spec);
       }
-      console.log(`Copied ${file.path} from server to ${targetPath} (${i + 1}/${fileEntries.length})`);
-    }),
+    } else {
+      dirsToRecurse.push(entry);
+    }
+  }
+
+  const childResults = await Promise.all(
+    dirsToRecurse.map((dir) => crawlServerTree(dir.url, dir.relativePath, depth + 1)),
   );
 
-  // Recurse into subdirectories in parallel
+  for (const child of childResults) {
+    coreFiles.push(...child.coreFiles);
+    mediaFiles.push(...child.mediaFiles);
+  }
+
+  return { coreFiles, mediaFiles };
+}
+
+async function clearDirectoryContents(path: string, keepMedia = false): Promise<void> {
+  let listing;
+  try {
+    listing = await Filesystem.readdir({ directory: Directory.Data, path });
+  } catch {
+    return;
+  }
+
   await Promise.all(
-    dirEntries.map((dir,i) =>{
-      console.log("Try dir", dir)
-      if(dir.path.includes("media")) return Promise.resolve(true)
-      return copyFromServer({ directory, path: `${path}${dir.path}` }, dir.url);
+    listing.files.map(async (entry) => {
+      if (keepMedia && entry.name === 'media') return;
+      const childPath = `${path}/${entry.name}`;
+      if (entry.type === 'directory') {
+        await Filesystem.rmdir({
+          directory: Directory.Data,
+          path: childPath,
+          recursive: true,
+        }).catch(() => {});
+      } else {
+        await Filesystem.deleteFile({
+          directory: Directory.Data,
+          path: childPath,
+        }).catch(() => {});
+      }
     }),
   );
+}
 
-  return true;
+export async function removeSubjectDirectory(rootPath: string): Promise<void> {
+  const clean = rootPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!clean) return;
+  await Filesystem.rmdir({
+    directory: Directory.Data,
+    path: clean,
+    recursive: true,
+  }).catch(() => {});
+}
+
+export async function hasPulledServerDeck(): Promise<boolean> {
+  try {
+    const listing = await Filesystem.readdir({
+      directory: Directory.Data,
+      path: DEV_SERVER_ROOT,
+    });
+    return listing.files.some((f) => f.name === 'algorithm.js');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pulls a deck from a developer HTTP directory-listing server into the isolated
+ * `subjects/__dev_server__` test sandbox. Core files (`algorithm.js`, DB, `models/**`)
+ * download immediately; `media/**` downloads in the background via `useImportJobs`.
+ */
+export async function pullDeckFromServer(
+  rawServerUrl: string,
+  options: { includeMedia?: boolean } = {},
+): Promise<ServerPullResult> {
+  const serverUrl = normalizeServerUrl(rawServerUrl);
+  const { coreFiles, mediaFiles } = await crawlServerTree(serverUrl);
+
+  const hasAlgo = coreFiles.some((f) => f.relativePath === 'algorithm.js');
+  if (!hasAlgo) {
+    throw new Error(
+      `No "algorithm.js" found at ${serverUrl}. Ensure your dev server serves the deck root directory listing.`,
+    );
+  }
+
+  const dbFile =
+    coreFiles.find(
+      (f) => !f.relativePath.includes('/') && /\.(sqlite|sqlite3|db)$/i.test(f.relativePath),
+    ) ?? null;
+
+  await Filesystem.mkdir({
+    directory: Directory.Data,
+    path: `${DEV_SERVER_ROOT}/media`,
+    recursive: true,
+  }).catch(() => {});
+
+  // Clear old core files while preserving cached media if media sync is skipped
+  await clearDirectoryContents(DEV_SERVER_ROOT, options.includeMedia === false);
+
+  const CORE_CONCURRENCY = 6;
+  for (let i = 0; i < coreFiles.length; i += CORE_CONCURRENCY) {
+    const batch = coreFiles.slice(i, i + CORE_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (file) => {
+        const res = await fetchWithTimeout(file.url, FILE_FETCH_TIMEOUT_MS);
+        if (!res.ok) {
+          throw new Error(`Failed to fetch ${file.relativePath}: HTTP ${res.status}`);
+        }
+        const targetPath = `${DEV_SERVER_ROOT}/${file.relativePath}`;
+        if (BINARY_FILE_EXTENSIONS.test(file.relativePath)) {
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          await Filesystem.writeFile({
+            directory: Directory.Data,
+            path: targetPath,
+            data: encodeBase64(bytes),
+            recursive: true,
+          });
+        } else {
+          const text = await res.text();
+          await Filesystem.writeFile({
+            directory: Directory.Data,
+            path: targetPath,
+            data: text,
+            recursive: true,
+            encoding: Encoding.UTF8,
+          });
+        }
+      }),
+    );
+  }
+
+  let mediaJobId: string | null = null;
+  if (options.includeMedia !== false && mediaFiles.length > 0) {
+    mediaJobId = startServerMediaBackgroundSync({
+      deckId: DEV_SERVER_SUBJECT_ID,
+      deckName: 'Dev Server Test',
+      targetRoot: DEV_SERVER_ROOT,
+      files: mediaFiles,
+    });
+  }
+
+  return {
+    serverUrl,
+    root: DEV_SERVER_ROOT,
+    coreFileCount: coreFiles.length,
+    mediaFileCount: mediaFiles.length,
+    mediaJobId,
+    dbFileName: dbFile?.relativePath ?? null,
+  };
 }
 
 const BUILTIN_SAMPLE_ALGO_JS = `let bridgeId = null;
@@ -174,7 +361,7 @@ onmessage = async (event) => {
       const queue = (Array.isArray(rows) ? rows : []).map((row) => ({
         id: String(row[0]),
         title: String(row[1]),
-        versoPath: String(row[6] || 'card-app'),
+        versoPath: String(row[6] || 'models/card-app'),
         data: {
           id: String(row[0]),
           front: String(row[1]),
@@ -230,7 +417,7 @@ const BUILTIN_CARD_HTML = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="./" />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="../shared.css" />
   </head>
   <body>
     <main class="card">
@@ -259,7 +446,7 @@ const BUILTIN_CARD_HTML = `<!doctype html>
         </div>
       </footer>
     </main>
-    <script src="./app.js"></script>
+    <script src="../shared.js"></script>
   </body>
 </html>`;
 
@@ -389,7 +576,7 @@ const BUILTIN_FLIP_FRONT_HTML = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="./" />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="../shared.css" />
   </head>
   <body>
     <main class="card">
@@ -408,7 +595,7 @@ const BUILTIN_FLIP_FRONT_HTML = `<!doctype html>
         <p class="hint">Click anywhere on the card to reveal the answer.</p>
       </footer>
     </main>
-    <script src="./app.js"></script>
+    <script src="../shared.js"></script>
   </body>
 </html>`;
 
@@ -418,7 +605,7 @@ const BUILTIN_FLIP_BACK_HTML = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="./" />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="../shared.css" />
   </head>
   <body>
     <main class="card">
@@ -443,12 +630,14 @@ const BUILTIN_FLIP_BACK_HTML = `<!doctype html>
         </div>
       </footer>
     </main>
-    <script src="./app.js"></script>
+    <script src="../shared.js"></script>
   </body>
 </html>`;
 
-async function seedBuiltInFallbackSubject(): Promise<void> {
-  const root = 'subjects/test_sub';
+export async function seedBuiltInSampleDeck(): Promise<void> {
+  await initDatabase();
+
+  const root = 'subjects/sample-core';
   const SQL = await getSqlJs();
   const sampleDb = new SQL.Database();
   sampleDb.run(`
@@ -466,12 +655,12 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
 
   const now = Date.now();
   const seedRows: Array<[string, string, string, string, string, number, number, string]> = [
-    ['c-1', 'Spacing Effect', 'Reviewing material across expanding intervals strengthens long-term retention far more than massed cramming.', 'Memory science', 'Learning', 0, now - 5000, 'flashcard'],
-    ['c-2', 'Deficit Round Robin', 'Tracks cumulative share deficits across queues so weighted subjects converge to target proportions over time.', 'Session scheduler', 'Algorithms', 0, now - 4000, 'card-app'],
-    ['c-3', 'Web Worker Isolation', 'Running deck algorithms off the main thread prevents UI jank and enforces explicit RPC boundaries for database access.', 'Browser architecture', 'Systems', 0, now - 3000, 'flashcard'],
-    ['c-4', 'Blob HTML Assembly', 'Bundling local CSS and JS into an in-memory Blob URL avoids Capacitor /_capacitor_file_/ frame-ancestors restrictions.', 'Capacitor WebView', 'Mobile', 0, now - 2000, 'card-app'],
-    ['c-5', 'Retrieval Practice', 'Actively recalling an answer before revealing it creates stronger memory traces than passive re-reading.', 'Cognitive psychology', 'Learning', 0, now - 1000, 'flashcard'],
-    ['c-6', 'Parameterized SQL', 'Binding query arguments separately from SQL text eliminates injection bugs and enables prepared statement reuse.', 'SQLite & Drizzle', 'Systems', 0, now, 'card-app'],
+    ['c-1', 'Spacing Effect', 'Reviewing material across expanding intervals strengthens long-term retention far more than massed cramming.', 'Memory science', 'Learning', 0, now - 5000, 'models/flashcard'],
+    ['c-2', 'Deficit Round Robin', 'Tracks cumulative share deficits across queues so weighted subjects converge to target proportions over time.', 'Session scheduler', 'Algorithms', 0, now - 4000, 'models/card-app'],
+    ['c-3', 'Web Worker Isolation', 'Running deck algorithms off the main thread prevents UI jank and enforces explicit RPC boundaries for database access.', 'Browser architecture', 'Systems', 0, now - 3000, 'models/flashcard'],
+    ['c-4', 'Blob HTML Assembly', 'Bundling local CSS and JS into an in-memory Blob URL avoids Capacitor /_capacitor_file_/ frame-ancestors restrictions.', 'Capacitor WebView', 'Mobile', 0, now - 2000, 'models/card-app'],
+    ['c-5', 'Retrieval Practice', 'Actively recalling an answer before revealing it creates stronger memory traces than passive re-reading.', 'Cognitive psychology', 'Learning', 0, now - 1000, 'models/flashcard'],
+    ['c-6', 'Parameterized SQL', 'Binding query arguments separately from SQL text eliminates injection bugs and enables prepared statement reuse.', 'SQLite & Drizzle', 'Systems', 0, now, 'models/card-app'],
   ];
 
   for (const row of seedRows) {
@@ -492,12 +681,12 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
   await Promise.all([
     Filesystem.mkdir({
       directory: Directory.Data,
-      path: `${root}/card-app`,
+      path: `${root}/models/card-app`,
       recursive: true,
     }).catch(() => {}),
     Filesystem.mkdir({
       directory: Directory.Data,
-      path: `${root}/flashcard`,
+      path: `${root}/models/flashcard`,
       recursive: true,
     }).catch(() => {}),
     Filesystem.mkdir({
@@ -523,50 +712,36 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
     }),
     Filesystem.writeFile({
       directory: Directory.Data,
-      path: `${root}/card-app/app.html`,
+      path: `${root}/models/shared.css`,
+      data: BUILTIN_CARD_CSS,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/models/shared.js`,
+      data: BUILTIN_CARD_JS,
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/models/card-app/app.html`,
       data: BUILTIN_CARD_HTML,
       recursive: true,
       encoding: Encoding.UTF8,
     }),
     Filesystem.writeFile({
       directory: Directory.Data,
-      path: `${root}/card-app/styles.css`,
-      data: BUILTIN_CARD_CSS,
-      recursive: true,
-      encoding: Encoding.UTF8,
-    }),
-    Filesystem.writeFile({
-      directory: Directory.Data,
-      path: `${root}/card-app/app.js`,
-      data: BUILTIN_CARD_JS,
-      recursive: true,
-      encoding: Encoding.UTF8,
-    }),
-    Filesystem.writeFile({
-      directory: Directory.Data,
-      path: `${root}/flashcard/front.html`,
+      path: `${root}/models/flashcard/front.html`,
       data: BUILTIN_FLIP_FRONT_HTML,
       recursive: true,
       encoding: Encoding.UTF8,
     }),
     Filesystem.writeFile({
       directory: Directory.Data,
-      path: `${root}/flashcard/back.html`,
+      path: `${root}/models/flashcard/back.html`,
       data: BUILTIN_FLIP_BACK_HTML,
-      recursive: true,
-      encoding: Encoding.UTF8,
-    }),
-    Filesystem.writeFile({
-      directory: Directory.Data,
-      path: `${root}/flashcard/styles.css`,
-      data: BUILTIN_CARD_CSS,
-      recursive: true,
-      encoding: Encoding.UTF8,
-    }),
-    Filesystem.writeFile({
-      directory: Directory.Data,
-      path: `${root}/flashcard/app.js`,
-      data: BUILTIN_CARD_JS,
       recursive: true,
       encoding: Encoding.UTF8,
     }),
@@ -578,51 +753,30 @@ async function seedBuiltInFallbackSubject(): Promise<void> {
       encoding: Encoding.UTF8,
     }),
   ]);
+
+  await db
+    .insert(subjectsTable)
+    .values({
+      id: 'sample-core',
+      name: 'Core Concepts',
+      description: 'Built-in sample deck demonstrating models/, shared ../ assets, and two-sided cards.',
+      root,
+      timeProportion: 1,
+      sessionProportion: 1,
+      lambda: 0.5,
+      sessionDurationMs: 15 * 60_000,
+    })
+    .onConflictDoNothing();
 }
 
+/**
+ * Ensures at least one offline built-in deck exists on first launch.
+ * Never automatically contacts a dev server; dev server pulls are triggered explicitly.
+ */
 export async function initSample(): Promise<void> {
   await initDatabase();
-
-  const existingSubjects = await db.query.subjects.findMany({
-    where: eq(subjectsTable.id, 'test-sub'),
-  });
-
-  // Try syncing from local dev server if reachable; otherwise ensure built-in sample files exist.
-  const syncedFromLan = await copyFromServer(
-    { directory: Directory.Data, path: 'subjects/test_sub/' },
-    DEV_LAN_SERVER_URL,
-  );
-
-  if (!syncedFromLan) {
-    let hasAlgorithmFile = false;
-    try {
-      const listing = await Filesystem.readdir({
-        directory: Directory.Data,
-        path: 'subjects/test_sub',
-      });
-      hasAlgorithmFile = listing.files.some((f) => f.name === 'algorithm.js');
-    } catch {
-      hasAlgorithmFile = false;
-    }
-
-    if (!hasAlgorithmFile) {
-      await seedBuiltInFallbackSubject();
-    }
-  }
-
+  const existingSubjects = await db.query.subjects.findMany();
   if (existingSubjects.length === 0) {
-    await db
-      .insert(subjectsTable)
-      .values({
-        id: 'test-sub',
-        name: 'Core Concepts',
-        description: 'Local sample deck running in an isolated algorithm worker.',
-        root: 'subjects/test_sub',
-        timeProportion: 1,
-        sessionProportion: 1,
-        lambda: 0.5,
-        sessionDurationMs: 15 * 60_000,
-      })
-      .onConflictDoNothing();
+    await seedBuiltInSampleDeck();
   }
 }

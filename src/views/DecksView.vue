@@ -5,13 +5,24 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Download,
+  FileArchive,
   FolderArchive,
+  Loader2,
+  Play,
   RefreshCw,
   RotateCw,
-  Sparkles,
+  Server,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-vue-next';
+import {
+  DeckValidationError,
+  useImportJobs,
+} from '@/composables/useImportJobs';
 import { useScroller } from '@/composables/useScroller';
+import { useSettings } from '@/composables/useSettings';
 import {
   listAllSubjectsWithSessions,
   removeSubjectById,
@@ -19,15 +30,31 @@ import {
   type SubjectWithSessions,
 } from '@/db/repositories/subjects';
 import { navigateBack } from '@/services/navigation';
-import { initSample } from '@/services/sandbox';
+import {
+  hasPulledServerDeck,
+  pullDeckFromServer,
+  removeSubjectDirectory,
+  seedBuiltInSampleDeck,
+} from '@/services/sandbox';
 
 const router = useRouter();
 const scroller = useScroller();
+const { settings, setDevServerUrl } = useSettings();
+const importJobs = useImportJobs();
 
 const subjects = ref<SubjectWithSessions[]>([]);
 const busy = ref(false);
+const importingZip = ref(false);
+const pullingServer = ref(false);
+const startingTest = ref(false);
+const isDragOver = ref(false);
+const includeServerMedia = ref(true);
+const serverDeckReady = ref(false);
+
+const fileInputRef = ref<HTMLInputElement | null>(null);
 const notice = ref<string | null>(null);
 const viewError = ref<string | null>(null);
+const validationErrors = ref<string[]>([]);
 const expandedStateIds = reactive<Record<string, boolean>>({});
 const reloadingIds = reactive<Record<string, boolean>>({});
 
@@ -53,9 +80,127 @@ function handleBack() {
 async function refreshSubjects() {
   try {
     viewError.value = null;
-    subjects.value = await listAllSubjectsWithSessions();
+    const [allSubjects, hasServerDeck] = await Promise.all([
+      listAllSubjectsWithSessions(),
+      hasPulledServerDeck(),
+    ]);
+    subjects.value = allSubjects;
+    serverDeckReady.value = hasServerDeck;
   } catch (err) {
     viewError.value = err instanceof Error ? err.message : 'Unable to load subjects from SQLite.';
+  }
+}
+
+function openZipPicker() {
+  fileInputRef.value?.click();
+}
+
+async function processZipFile(file: File | null | undefined) {
+  if (!file) return;
+
+  importingZip.value = true;
+  viewError.value = null;
+  validationErrors.value = [];
+  notice.value = null;
+
+  try {
+    const result = await importJobs.importDeckFromZip(file);
+    await refreshSubjects();
+
+    if (!scroller.isTestSession.value) {
+      await scroller.initSubjects();
+      await scroller.startSessionAndLoadQueue(true);
+    }
+
+    notice.value =
+      result.mediaTotal > 0
+        ? `Imported "${result.name}" (${result.coreFileCount} core files). Importing ${result.mediaTotal} media files in the background.`
+        : `Imported "${result.name}" (${result.coreFileCount} files) and ready to study.`;
+  } catch (err) {
+    if (err instanceof DeckValidationError) {
+      validationErrors.value = err.reasons;
+    } else {
+      viewError.value = err instanceof Error ? err.message : 'Failed to import .zip deck.';
+    }
+  } finally {
+    importingZip.value = false;
+    if (fileInputRef.value) {
+      fileInputRef.value.value = '';
+    }
+  }
+}
+
+function handleFileInputChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  void processZipFile(file);
+}
+
+function handleDrop(event: DragEvent) {
+  isDragOver.value = false;
+  const file = event.dataTransfer?.files?.[0];
+  void processZipFile(file);
+}
+
+async function handlePullFromServer(): Promise<boolean> {
+  pullingServer.value = true;
+  viewError.value = null;
+  validationErrors.value = [];
+  notice.value = null;
+
+  try {
+    const result = await pullDeckFromServer(settings.devServerUrl, {
+      includeMedia: includeServerMedia.value,
+    });
+    setDevServerUrl(result.serverUrl);
+    serverDeckReady.value = true;
+
+    notice.value =
+      result.mediaJobId && result.mediaFileCount > 0
+        ? `Pulled ${result.coreFileCount} core files from server. Syncing ${result.mediaFileCount} media files in the background.`
+        : `Pulled ${result.coreFileCount} core files from ${result.serverUrl}. Ready for a test session.`;
+    return true;
+  } catch (err) {
+    viewError.value = err instanceof Error ? err.message : 'Failed to pull deck from server.';
+    return false;
+  } finally {
+    pullingServer.value = false;
+  }
+}
+
+async function handleStartTestSession() {
+  startingTest.value = true;
+  viewError.value = null;
+  validationErrors.value = [];
+  notice.value = null;
+
+  try {
+    if (!serverDeckReady.value) {
+      const pulled = await handlePullFromServer();
+      if (!pulled) return;
+    }
+
+    await scroller.startTestSession(settings.devServerUrl);
+    await router.push({ name: 'deck' });
+  } catch (err) {
+    viewError.value = err instanceof Error ? err.message : 'Failed to start test session.';
+  } finally {
+    startingTest.value = false;
+  }
+}
+
+async function handleExitTestSession() {
+  busy.value = true;
+  viewError.value = null;
+  notice.value = null;
+  try {
+    await scroller.exitTestSession();
+    await refreshSubjects();
+    notice.value = 'Exited dev server test session and resumed regular decks.';
+  } catch (err) {
+    viewError.value = err instanceof Error ? err.message : 'Failed to exit test session.';
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -64,8 +209,12 @@ async function rebuildRuntimeAndQueue() {
   viewError.value = null;
   notice.value = null;
   try {
-    await scroller.initSubjects();
-    await scroller.startSessionAndLoadQueue(true);
+    if (scroller.isTestSession.value) {
+      await scroller.exitTestSession();
+    } else {
+      await scroller.initSubjects();
+      await scroller.startSessionAndLoadQueue(true);
+    }
     await refreshSubjects();
     notice.value = `Session rebuilt with ${scroller.queueLength.value} cards queued.`;
   } catch (err) {
@@ -75,18 +224,20 @@ async function rebuildRuntimeAndQueue() {
   }
 }
 
-async function handleSyncSampleDeck() {
+async function handleRestoreBuiltInSample() {
   busy.value = true;
   viewError.value = null;
   notice.value = null;
   try {
-    await initSample();
-    await scroller.initSubjects();
-    await scroller.startSessionAndLoadQueue(true);
+    await seedBuiltInSampleDeck();
+    if (!scroller.isTestSession.value) {
+      await scroller.initSubjects();
+      await scroller.startSessionAndLoadQueue(true);
+    }
     await refreshSubjects();
-    notice.value = 'Sample deck synchronized and worker initialized.';
+    notice.value = 'Built-in sample deck restored.';
   } catch (err) {
-    viewError.value = err instanceof Error ? err.message : 'Failed to load sample deck.';
+    viewError.value = err instanceof Error ? err.message : 'Failed to restore sample deck.';
   } finally {
     busy.value = false;
   }
@@ -97,8 +248,10 @@ async function handleToggleExcluded(subject: SubjectWithSessions) {
   subject.excluded = nextExcluded;
   try {
     await updateSubjectParams(subject.id, { excluded: nextExcluded });
-    await scroller.initSubjects();
-    await scroller.startSessionAndLoadQueue(true);
+    if (!scroller.isTestSession.value) {
+      await scroller.initSubjects();
+      await scroller.startSessionAndLoadQueue(true);
+    }
     await refreshSubjects();
   } catch (err) {
     viewError.value = err instanceof Error ? err.message : 'Could not update subject status.';
@@ -151,7 +304,7 @@ async function handleReloadWorker(subjectId: string) {
   viewError.value = null;
   try {
     await bridge.reload({ resetAttempts: true });
-    if (scroller.currentSubject.value?.id === subjectId) {
+    if (!scroller.isTestSession.value && scroller.currentSubject.value?.id === subjectId) {
       await scroller.updateQueue();
     }
     notice.value = `Reloaded worker for ${bridge.subjectName}.`;
@@ -166,9 +319,13 @@ async function handleRemoveSubject(subject: SubjectWithSessions) {
   busy.value = true;
   viewError.value = null;
   try {
+    importJobs.cancelJobsForDeck(subject.id);
     await removeSubjectById(subject.id);
-    await scroller.initSubjects();
-    await scroller.startSessionAndLoadQueue(true);
+    await removeSubjectDirectory(subject.root);
+    if (!scroller.isTestSession.value) {
+      await scroller.initSubjects();
+      await scroller.startSessionAndLoadQueue(true);
+    }
     await refreshSubjects();
     notice.value = `Removed ${subject.name || subject.id}.`;
   } catch (err) {
@@ -218,7 +375,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex min-h-[100dvh] flex-col bg-[#F7F7F5] text-[#141413]">
+  <div class="flex min-h-[100dvh] max-h-[100dvh] flex-col overflow-auto bg-[#F7F7F5] text-[#141413]">
     <!-- Sticky Top App Bar -->
     <header
       class="sticky top-0 z-30 border-b border-[#EAEAE5] bg-[#F7F7F5]/90 backdrop-blur-md pt-safe"
@@ -255,60 +412,252 @@ onBeforeUnmount(() => {
 
     <!-- Main 2-column Desktop / Single-column Mobile Layout -->
     <main
-      class="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-8 px-4 py-6 pb-safe sm:px-8 sm:py-8 lg:grid-cols-[360px_1fr] lg:items-start"
+      class="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-8 px-4 py-6 pb-safe sm:px-8 sm:py-8 lg:grid-cols-[390px_1fr] lg:items-start"
     >
-      <!-- Left Column: Session Overview & Sample Sync -->
-      <div class="flex flex-col gap-6">
-        <section aria-labelledby="section-runtime">
+      <!-- Left Column: .zip Deck Import & Dev Server Testing -->
+      <div class="flex flex-col gap-7">
+        <!-- Section 1: Import .zip Deck -->
+        <section aria-labelledby="section-import-zip">
           <div class="pb-3">
-            <h2 id="section-runtime" class="text-sm font-semibold tracking-tight text-[#141413]">
-              Session runtime
+            <h2 id="section-import-zip" class="text-sm font-semibold tracking-tight text-[#141413]">
+              Import deck archive
             </h2>
             <p class="mt-0.5 text-xs text-[#63635E]">
-              ScrollAlgo selects the next subject by DRR debt and worker urgency, then requests its card queue.
+              Validates the package structure, installs core files immediately, and extracts large media folders in the background.
+            </p>
+          </div>
+
+          <div class="rounded-2xl border border-[#E5E5E0] bg-white p-5">
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept=".zip,application/zip,application/x-zip-compressed"
+              class="sr-only"
+              @change="handleFileInputChange"
+            />
+
+            <div
+              class="flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-6 text-center transition-colors"
+              :class="
+                isDragOver
+                  ? 'border-[#141413] bg-[#F1F1ED]'
+                  : 'border-[#D8D8D2] bg-[#FAF9F7]'
+              "
+              @dragover.prevent="isDragOver = true"
+              @dragleave.prevent="isDragOver = false"
+              @drop.prevent="handleDrop"
+            >
+              <FileArchive class="h-5 w-5 text-[#52524E]" />
+              <p class="mt-2.5 text-xs font-medium text-[#141413]">
+                Drop a .zip deck here or browse files
+              </p>
+              <p class="mt-1 font-mono text-[11px] leading-relaxed text-[#7A7A74]">
+                algorithm.js · *.sqlite / *.db · models/&lt;app&gt;/ · media/
+              </p>
+
+              <button
+                type="button"
+                :disabled="importingZip"
+                class="mt-4 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                @click="openZipPicker"
+              >
+                <Loader2 v-if="importingZip" class="h-4 w-4 animate-spin shrink-0" />
+                <Upload v-else class="h-4 w-4 shrink-0" />
+                <span>{{ importingZip ? 'Validating archive…' : 'Import .zip deck' }}</span>
+              </button>
+            </div>
+
+            <!-- Validation Errors -->
+            <div
+              v-if="validationErrors.length > 0"
+              role="alert"
+              class="mt-3.5 rounded-xl border border-[#F2C9C5] bg-[#FEF4F3] px-3.5 py-3 text-xs text-[#9E2A21]"
+            >
+              <p class="font-semibold">Archive validation failed</p>
+              <ul class="mt-1.5 list-disc space-y-1 pl-4">
+                <li v-for="(reason, idx) in validationErrors" :key="idx">
+                  {{ reason }}
+                </li>
+              </ul>
+            </div>
+
+            <!-- General Errors & Status -->
+            <p
+              v-if="viewError"
+              role="alert"
+              class="mt-3.5 rounded-xl border border-[#F2C9C5] bg-[#FEF4F3] px-3.5 py-2.5 text-xs text-[#9E2A21]"
+            >
+              {{ viewError }}
+            </p>
+            <p
+              v-else-if="notice"
+              role="status"
+              class="mt-3.5 rounded-xl border border-[#DCE6DC] bg-[#F4F8F4] px-3.5 py-2.5 text-xs text-[#285936]"
+            >
+              {{ notice }}
+            </p>
+          </div>
+        </section>
+
+        <!-- Background Media Jobs Queue (only shown when jobs exist) -->
+        <section v-if="importJobs.jobs.value.length > 0" aria-labelledby="section-bg-jobs">
+          <div class="flex items-baseline justify-between gap-2 pb-3">
+            <h2 id="section-bg-jobs" class="text-sm font-semibold tracking-tight text-[#141413]">
+              Background media jobs
+            </h2>
+            <button
+              v-if="importJobs.jobs.value.some((j) => j.phase !== 'importing-media')"
+              type="button"
+              class="text-xs font-medium text-[#63635E] transition-colors hover:text-[#141413] cursor-pointer"
+              @click="importJobs.clearFinishedJobs()"
+            >
+              Clear finished
+            </button>
+          </div>
+
+          <div class="divide-y divide-[#EAEAE5] rounded-2xl border border-[#E5E5E0] bg-white">
+            <div
+              v-for="job in importJobs.jobs.value"
+              :key="job.id"
+              class="px-5 py-3.5"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="truncate text-xs font-semibold text-[#141413]">
+                    {{ job.deckName }}
+                  </p>
+                  <p class="mt-0.5 font-mono text-[11px] text-[#63635E] tabular-nums">
+                    {{
+                      job.phase === 'importing-media'
+                        ? `${job.completedFiles} / ${job.totalFiles} files (${importJobs.jobPercent(job)}%)`
+                        : job.phase === 'completed'
+                          ? `Finished · ${job.totalFiles} files`
+                          : job.phase === 'cancelled'
+                            ? `Cancelled · ${job.completedFiles} / ${job.totalFiles}`
+                            : job.errorMessage || 'Failed'
+                    }}
+                  </p>
+                </div>
+
+                <button
+                  v-if="job.phase === 'importing-media'"
+                  type="button"
+                  class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer shrink-0"
+                  aria-label="Cancel background media job"
+                  @click="importJobs.cancelImportJob(job.id)"
+                >
+                  <X class="h-4 w-4" />
+                </button>
+              </div>
+
+              <div
+                v-if="job.phase === 'importing-media'"
+                class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#EFEFEA]"
+              >
+                <div
+                  class="h-full rounded-full bg-[#141413] transition-[width] duration-150"
+                  :style="{ width: `${importJobs.jobPercent(job)}%` }"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 2: Developer Server Pull & Test Session -->
+        <section aria-labelledby="section-dev-server">
+          <div class="pb-3">
+            <h2 id="section-dev-server" class="text-sm font-semibold tracking-tight text-[#141413]">
+              Dev server testing
+            </h2>
+            <p class="mt-0.5 text-xs text-[#63635E]">
+              Pull a deck directly from a local HTTP directory server and run an isolated test session without affecting regular decks.
             </p>
           </div>
 
           <div class="divide-y divide-[#EAEAE5] rounded-2xl border border-[#E5E5E0] bg-white">
-            <div class="px-5 py-4">
-              <p class="text-xs font-medium text-[#141413] tabular-nums">
-                {{ activeSubjects.length }} active · {{ scroller.queueLength.value }} queued ·
-                {{ scroller.totalSorted.value }} sorted
-              </p>
-              <p class="mt-1 font-mono text-[11px] text-[#63635E]">
-                Current subject: {{ scroller.currentSubject.value?.name || 'None selected' }}
-              </p>
+            <div class="flex flex-col gap-3 p-5">
+              <div>
+                <label
+                  for="dev-server-url"
+                  class="block text-xs font-medium text-[#141413]"
+                >
+                  Server URL
+                </label>
+                <div class="relative mt-1.5">
+                  <Server
+                    class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#7A7A74]"
+                  />
+                  <input
+                    id="dev-server-url"
+                    type="url"
+                    :value="settings.devServerUrl"
+                    placeholder="http://192.168.0.45:8081/"
+                    class="h-11 w-full rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] pr-3 pl-9 font-mono text-xs text-[#141413] transition-colors focus:border-[#141413] focus:bg-white focus:outline-none"
+                    @input="setDevServerUrl(($event.target as HTMLInputElement).value)"
+                  />
+                </div>
+              </div>
+
+              <label class="flex min-h-[44px] items-center justify-between gap-3 cursor-pointer">
+                <span class="text-xs text-[#52524E]">Sync media folder in background</span>
+                <input
+                  v-model="includeServerMedia"
+                  type="checkbox"
+                  class="h-4 w-4 rounded accent-[#141413] cursor-pointer"
+                />
+              </label>
+
+              <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  :disabled="pullingServer || startingTest"
+                  class="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-white px-3.5 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F7F7F5] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                  @click="handlePullFromServer"
+                >
+                  <Loader2 v-if="pullingServer" class="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <Download v-else class="h-3.5 w-3.5 shrink-0" />
+                  <span>{{ pullingServer ? 'Pulling…' : 'Pull from server' }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  :disabled="pullingServer || startingTest"
+                  class="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                  @click="handleStartTestSession"
+                >
+                  <Loader2 v-if="startingTest" class="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <Play v-else class="h-3.5 w-3.5 shrink-0" />
+                  <span>{{ startingTest ? 'Starting…' : 'Start test session' }}</span>
+                </button>
+              </div>
+
+              <div
+                v-if="scroller.isTestSession.value"
+                class="flex items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1D4ED8]"
+              >
+                <span class="font-medium">Test session is currently active</span>
+                <button
+                  type="button"
+                  class="font-semibold underline underline-offset-2 hover:text-[#1E3A8A] cursor-pointer whitespace-nowrap"
+                  @click="handleExitTestSession"
+                >
+                  Exit test
+                </button>
+              </div>
             </div>
 
-            <div class="flex flex-col gap-2.5 p-5">
+            <div class="flex items-center justify-between gap-4 px-5 py-3.5 text-xs text-[#63635E]">
+              <span class="tabular-nums">
+                {{ serverDeckReady ? 'Server deck cached locally' : 'No server deck pulled yet' }}
+              </span>
               <button
                 type="button"
-                :disabled="busy || scroller.loading.value"
-                class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] cursor-pointer"
-                @click="handleSyncSampleDeck"
+                :disabled="busy"
+                class="font-medium text-[#52524E] transition-colors hover:text-[#141413] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                @click="handleRestoreBuiltInSample"
               >
-                <Sparkles class="h-4 w-4 shrink-0" />
-                <span>{{ busy ? 'Syncing deck…' : 'Sync sample deck' }}</span>
+                Restore sample
               </button>
-
-              <p class="mt-1 font-mono text-[11px] leading-relaxed text-[#63635E]">
-                algorithm.js · database.sqlite · &lt;card&gt;/app.html
-              </p>
-
-              <p
-                v-if="viewError"
-                role="alert"
-                class="mt-2 rounded-xl border border-[#F2C9C5] bg-[#FEF4F3] px-3.5 py-2.5 text-xs text-[#9E2A21]"
-              >
-                {{ viewError }}
-              </p>
-              <p
-                v-else-if="notice"
-                role="status"
-                class="mt-2 rounded-xl border border-[#DCE6DC] bg-[#F4F8F4] px-3.5 py-2.5 text-xs text-[#285936]"
-              >
-                {{ notice }}
-              </p>
             </div>
           </div>
         </section>
@@ -321,8 +670,9 @@ onBeforeUnmount(() => {
             <h2 id="section-subjects" class="text-sm font-semibold tracking-tight text-[#141413]">
               Subjects
             </h2>
-            <p class="mt-0.5 text-xs text-[#63635E]">
-              Toggle active subjects, tune DRR proportions, or reload an isolated algorithm worker.
+            <p class="mt-0.5 text-xs text-[#63635E] tabular-nums">
+              {{ activeSubjects.length }} active · {{ scroller.queueLength.value }} queued ·
+              {{ scroller.totalSorted.value }} sorted
             </p>
           </div>
           <span class="font-mono text-xs text-[#63635E] tabular-nums shrink-0">
@@ -339,19 +689,19 @@ onBeforeUnmount(() => {
             <FolderArchive class="h-5 w-5" />
           </div>
           <h3 class="mt-4 font-display text-base font-semibold tracking-tight text-[#141413]">
-            No subjects registered
+            No decks imported yet
           </h3>
           <p class="mt-1.5 max-w-md text-xs leading-relaxed text-[#63635E]">
-            Sync the sample subject to populate local files, initialize its SQLite database, and launch its Blob-backed algorithm worker.
+            Import a .zip deck archive to validate and register it, or pull a deck from your dev server for a test session.
           </p>
           <button
             type="button"
-            :disabled="busy"
+            :disabled="importingZip"
             class="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:opacity-50 cursor-pointer"
-            @click="handleSyncSampleDeck"
+            @click="openZipPicker"
           >
-            <Sparkles class="h-4 w-4" />
-            <span>Sync sample deck</span>
+            <Upload class="h-4 w-4" />
+            <span>Import .zip deck</span>
           </button>
         </div>
 
