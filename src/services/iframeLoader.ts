@@ -254,7 +254,13 @@ function collectRefs(html: string, basePath: string): {
 
   return { styleRefs, scriptRefs };
 }
-
+const BASE_STYLES = `
+html {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+`
 function applyInlinedAssets(
   rawHtml: string,
   baseUrl: string,
@@ -285,7 +291,7 @@ function applyInlinedAssets(
   if (flipSide) {
     html = injectFlipScript(html, flipSide);
   }
-
+  html = html.replace("</html>", `<style>${BASE_STYLES}</style></html>`)
   return new Blob([html], { type: 'text/html;charset=utf-8' });
 }
 

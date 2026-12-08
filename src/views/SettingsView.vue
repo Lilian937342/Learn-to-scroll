@@ -76,7 +76,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex min-h-[100dvh] flex-col bg-[#F7F7F5] text-[#141413]">
+  <div class="flex min-h-[100dvh] max-h-[100dvh] flex-col bg-[#F7F7F5] text-[#141413] overflow-auto">
     <!-- Mobile & Desktop Top App Bar with real Back Navigation -->
     <header
       class="sticky top-0 z-30 border-b border-[#EAEAE5] bg-[#F7F7F5]/90 backdrop-blur-md pt-safe"
@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- Main Settings Content -->
-    <main class="mx-auto w-full max-w-2xl flex-1 px-5 py-8 pb-safe sm:px-8 sm:py-10">
+    <main class="mx-auto w-full max-w-2xl flex-1 px-5 py-8 pb-safe sm:px-8 sm:py-10 ">
       <!-- Section 1: Gestures & Feedback -->
       <section aria-labelledby="section-gestures">
         <div class="pb-3">

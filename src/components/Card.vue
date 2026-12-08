@@ -225,20 +225,20 @@ const flipperStyle = computed(() => ({
           WebkitBackfaceVisibility: 'hidden',
         }"
       >
-        <div class="relative flex flex-1 overflow-hidden bg-white p-3">
+        <div class="relative flex flex-1 overflow-hidden bg-white p-3 justify-center items-center">
           <iframe
             ref="frontIframeRef"
             :src="frontUrl"
             :title="`${card.title} front`"
             :sandbox="frontSandbox"
-            class="h-full w-full border-0 bg-white"
+            class="h-max w-max border-0 bg-white overflow-hidden"
             :class="
               isTop && !isDragging && !isFlipped
                 ? 'pointer-events-auto'
                 : 'pointer-events-none'
             "
             @load="handleFrontIframeLoad"
-          />
+          ></iframe>
         </div>
 
         <button
@@ -267,20 +267,20 @@ const flipperStyle = computed(() => ({
           WebkitBackfaceVisibility: 'hidden',
         }"
       >
-        <div class="relative flex flex-1 overflow-hidden bg-white p-3">
+        <div class="relative flex flex-1 overflow-hidden bg-white p-3 justify-center items-center">
           <iframe
             ref="backIframeRef"
             :src="backUrl"
             :title="`${card.title} back`"
             :sandbox="backSandbox"
-            class="h-full w-full border-0 bg-white"
+            class="h-max w-max border-0 bg-white overflow-hidden"
             :class="
               isTop && !isDragging && isFlipped
                 ? 'pointer-events-auto'
                 : 'pointer-events-none'
             "
             @load="handleBackIframeLoad"
-          />
+          ></iframe>
         </div>
 
         <button
@@ -306,7 +306,7 @@ const flipperStyle = computed(() => ({
       class="relative flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white transition-colors duration-150"
       :class="cardSurfaceClass"
     >
-      <div class="relative flex flex-1 overflow-hidden bg-white p-3">
+      <div class="relative flex flex-1 overflow-hidden bg-white p-3 justify-center items-center">
         <div
           v-if="loadError"
           class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
@@ -331,7 +331,7 @@ const flipperStyle = computed(() => ({
           :src="frontUrl"
           :title="`${card.title} card`"
           :sandbox="frontSandbox"
-          class="h-full w-full border-0 bg-white"
+          class="h-max w-max border-0 bg-white overflow-hidden"
           :class="isTop && !isDragging ? 'pointer-events-auto' : 'pointer-events-none'"
           @load="handleFrontIframeLoad"
         />
