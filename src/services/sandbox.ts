@@ -1,10 +1,17 @@
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import {
+  cancelJobsForDeck,
   startServerMediaBackgroundSync,
   type ServerMediaFileSpec,
 } from '@/composables/useImportJobs';
 import { db, initDatabase } from '@/db/client';
 import { subjectsTable } from '@/db/schema';
+import {
+  clearDirSafe,
+  ensureDir,
+  removeDirSafe,
+  writeFileSafe,
+} from '@/services/fsSafe';
 import { getSqlJs } from '@/services/localDatabase';
 import { parseDeckMetadataJson, type DeckMetadata } from '@/types/deckMetadata';
 
@@ -170,42 +177,8 @@ async function crawlServerTree(
   return { coreFiles, mediaFiles };
 }
 
-async function clearDirectoryContents(path: string, keepMedia = false): Promise<void> {
-  let listing;
-  try {
-    listing = await Filesystem.readdir({ directory: Directory.Data, path });
-  } catch {
-    return;
-  }
-
-  await Promise.all(
-    listing.files.map(async (entry) => {
-      if (keepMedia && entry.name === 'media') return;
-      const childPath = `${path}/${entry.name}`;
-      if (entry.type === 'directory') {
-        await Filesystem.rmdir({
-          directory: Directory.Data,
-          path: childPath,
-          recursive: true,
-        }).catch(() => {});
-      } else {
-        await Filesystem.deleteFile({
-          directory: Directory.Data,
-          path: childPath,
-        }).catch(() => {});
-      }
-    }),
-  );
-}
-
 export async function removeSubjectDirectory(rootPath: string): Promise<void> {
-  const clean = rootPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  if (!clean) return;
-  await Filesystem.rmdir({
-    directory: Directory.Data,
-    path: clean,
-    recursive: true,
-  }).catch(() => {});
+  await removeDirSafe(rootPath, Directory.Data);
 }
 
 export async function hasPulledServerDeck(): Promise<boolean> {
@@ -262,14 +235,16 @@ export async function pullDeckFromServer(
       (f) => !f.relativePath.includes('/') && /\.(sqlite|sqlite3|db)$/i.test(f.relativePath),
     ) ?? null;
 
-  await Filesystem.mkdir({
-    directory: Directory.Data,
-    path: `${DEV_SERVER_ROOT}/media`,
-    recursive: true,
-  }).catch(() => {});
+  // Stop any in-flight dev server media sync before resetting the test sandbox folder
+  cancelJobsForDeck(DEV_SERVER_SUBJECT_ID);
 
   // Clear old core files while preserving cached media if media sync is skipped
-  await clearDirectoryContents(DEV_SERVER_ROOT, options.includeMedia === false);
+  await clearDirSafe(DEV_SERVER_ROOT, {
+    directory: Directory.Data,
+    keep: options.includeMedia === false ? ['media'] : [],
+  });
+
+  await ensureDir(`${DEV_SERVER_ROOT}/media`, Directory.Data);
 
   const CORE_CONCURRENCY = 6;
   for (let i = 0; i < coreFiles.length; i += CORE_CONCURRENCY) {
@@ -283,19 +258,17 @@ export async function pullDeckFromServer(
         const targetPath = `${DEV_SERVER_ROOT}/${file.relativePath}`;
         if (BINARY_FILE_EXTENSIONS.test(file.relativePath)) {
           const bytes = new Uint8Array(await res.arrayBuffer());
-          await Filesystem.writeFile({
+          await writeFileSafe({
             directory: Directory.Data,
             path: targetPath,
             data: encodeBase64(bytes),
-            recursive: true,
           });
         } else {
           const text = await res.text();
-          await Filesystem.writeFile({
+          await writeFileSafe({
             directory: Directory.Data,
             path: targetPath,
             data: text,
-            recursive: true,
             encoding: Encoding.UTF8,
           });
         }
@@ -702,23 +675,9 @@ export async function seedBuiltInSampleDeck(): Promise<void> {
   <path d="M7 12.5L10.2 15.7L17.2 8.7" stroke="#F7F7F5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
-  await Promise.all([
-    Filesystem.mkdir({
-      directory: Directory.Data,
-      path: `${root}/models/card-app`,
-      recursive: true,
-    }).catch(() => {}),
-    Filesystem.mkdir({
-      directory: Directory.Data,
-      path: `${root}/models/flashcard`,
-      recursive: true,
-    }).catch(() => {}),
-    Filesystem.mkdir({
-      directory: Directory.Data,
-      path: `${root}/media`,
-      recursive: true,
-    }).catch(() => {}),
-  ]);
+  await ensureDir(`${root}/models/card-app`, Directory.Data);
+  await ensureDir(`${root}/models/flashcard`, Directory.Data);
+  await ensureDir(`${root}/media`, Directory.Data);
 
   const sampleMetadata: DeckMetadata = {
     id: 'sample-core',
@@ -733,66 +692,57 @@ export async function seedBuiltInSampleDeck(): Promise<void> {
   };
 
   await Promise.all([
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/metadata.json`,
       data: JSON.stringify(sampleMetadata, null, 2),
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/algorithm.js`,
       data: BUILTIN_SAMPLE_ALGO_JS,
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/database.sqlite`,
       data: encodeBase64(dbBytes),
-      recursive: true,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/models/shared.css`,
       data: BUILTIN_CARD_CSS,
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/models/shared.js`,
       data: BUILTIN_CARD_JS,
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/models/card-app/app.html`,
       data: BUILTIN_CARD_HTML,
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/models/flashcard/front.html`,
       data: BUILTIN_FLIP_FRONT_HTML,
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/models/flashcard/back.html`,
       data: BUILTIN_FLIP_BACK_HTML,
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
-    Filesystem.writeFile({
+    writeFileSafe({
       directory: Directory.Data,
       path: `${root}/media/badge.svg`,
       data: sampleBadgeSvg,
-      recursive: true,
       encoding: Encoding.UTF8,
     }),
   ]);

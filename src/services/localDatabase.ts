@@ -5,6 +5,7 @@ import initSqlJs, {
   type SqlValue,
 } from 'sql.js';
 import sqlWasmUrl from 'sql.js/dist/sql-wasm-browser.wasm?url';
+import { writeFileSafe } from '@/services/fsSafe';
 
 export type LocalSqlMethod = 'run' | 'get' | 'all' | 'values';
 
@@ -140,10 +141,9 @@ export class LocalDatabase {
       this.saveTimer = null;
     }
 
-    await Filesystem.writeFile({
+    await writeFileSafe({
       ...this.uri,
       data: encodeBase64(this.database.export()),
-      recursive: true,
     });
   }
 

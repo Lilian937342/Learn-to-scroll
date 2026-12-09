@@ -1,7 +1,17 @@
 import { computed, ref } from 'vue';
-import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { listAllSubjectsWithSessions, upsertSubject } from '@/db/repositories/subjects';
+import { Directory, Encoding } from '@capacitor/filesystem';
+import {
+  listAllSubjectsWithSessions,
+  upsertSubject,
+  type SubjectWithSessions,
+} from '@/db/repositories/subjects';
 import { triggerSortHaptic } from '@/services/capacitor';
+import {
+  ensureDir,
+  pathExists,
+  removeDirSafe,
+  writeFileSafe,
+} from '@/services/fsSafe';
 import type {
   ExtractedZipFile,
   ZipInspectionSummary,
@@ -40,6 +50,10 @@ export interface ImportNotification {
   createdAt: number;
 }
 
+export interface ImportZipOptions {
+  overwrite?: boolean;
+}
+
 export interface ImportedDeckResult {
   subjectId: string;
   name: string;
@@ -48,6 +62,7 @@ export interface ImportedDeckResult {
   coreFileCount: number;
   mediaTotal: number;
   mediaJobId: string | null;
+  overwritten: boolean;
 }
 
 export interface ServerMediaFileSpec {
@@ -162,19 +177,17 @@ async function writeExtractedFiles(
       batch.map(async (file) => {
         const fullPath = `${targetRoot}/${file.relativePath}`;
         if (file.encoding === 'utf8') {
-          await Filesystem.writeFile({
+          await writeFileSafe({
             directory: Directory.Data,
             path: fullPath,
             data: file.data,
-            recursive: true,
             encoding: Encoding.UTF8,
           });
         } else {
-          await Filesystem.writeFile({
+          await writeFileSafe({
             directory: Directory.Data,
             path: fullPath,
             data: file.data,
-            recursive: true,
           });
         }
       }),
@@ -326,21 +339,69 @@ function getZipWorker(): Worker {
   return worker;
 }
 
-async function resolveUniqueSubjectId(suggestedId: string): Promise<string> {
+async function resolveImportTarget(
+  summary: ZipInspectionSummary,
+  overwrite: boolean,
+): Promise<{
+  subjectId: string;
+  root: string;
+  existingSubject: SubjectWithSessions | null;
+  overwritten: boolean;
+}> {
   const existing = await listAllSubjectsWithSessions();
-  const taken = new Set(existing.map((s) => s.id));
-  if (!taken.has(suggestedId) && suggestedId !== '__dev_server__') {
-    return suggestedId;
+  const safeSuggestedId =
+    summary.suggestedId === '__dev_server__' ? 'deck' : summary.suggestedId;
+
+  if (overwrite) {
+    const matched =
+      existing.find((s) => s.id === safeSuggestedId) ??
+      existing.find(
+        (s) => (s.name ?? '').trim().toLowerCase() === summary.name.trim().toLowerCase(),
+      ) ??
+      null;
+
+    if (matched) {
+      return {
+        subjectId: matched.id,
+        root: matched.root || `subjects/${matched.id}`,
+        existingSubject: matched,
+        overwritten: true,
+      };
+    }
+
+    return {
+      subjectId: safeSuggestedId,
+      root: `subjects/${safeSuggestedId}`,
+      existingSubject: null,
+      overwritten: false,
+    };
   }
 
+  const taken = new Set(existing.map((s) => s.id));
+  let candidate = safeSuggestedId;
   let suffix = 2;
-  while (taken.has(`${suggestedId}-${suffix}`)) {
+
+  while (
+    taken.has(candidate) ||
+    candidate === '__dev_server__' ||
+    (await pathExists(`subjects/${candidate}`))
+  ) {
+    candidate = `${safeSuggestedId}-${suffix}`;
     suffix += 1;
   }
-  return `${suggestedId}-${suffix}`;
+
+  return {
+    subjectId: candidate,
+    root: `subjects/${candidate}`,
+    existingSubject: null,
+    overwritten: false,
+  };
 }
 
-export async function importDeckFromZip(file: File): Promise<ImportedDeckResult> {
+export async function importDeckFromZip(
+  file: File,
+  options: ImportZipOptions = {},
+): Promise<ImportedDeckResult> {
   if (!file || !file.name.toLowerCase().endsWith('.zip')) {
     throw new DeckValidationError(['Please select a valid .zip deck archive.']);
   }
@@ -353,15 +414,17 @@ export async function importDeckFromZip(file: File): Promise<ImportedDeckResult>
     worker.postMessage({ type: 'inspect', jobId, file } satisfies ZipWorkerRequest);
   });
 
-  const subjectId = await resolveUniqueSubjectId(summary.suggestedId);
-  const root = `subjects/${subjectId}`;
+  const { subjectId, root, existingSubject, overwritten } = await resolveImportTarget(
+    summary,
+    Boolean(options.overwrite),
+  );
+
+  // Stop any running background media extraction for this deck and remove stale files cleanly
+  cancelJobsForDeck(subjectId);
+  await removeDirSafe(root, Directory.Data);
 
   // Ensure media folder exists immediately so <base href> always resolves cleanly
-  await Filesystem.mkdir({
-    directory: Directory.Data,
-    path: `${root}/media`,
-    recursive: true,
-  }).catch(() => {});
+  await ensureDir(`${root}/media`, Directory.Data);
 
   const coreFailures = await writeExtractedFiles(root, summary.coreFiles, 10);
   if (coreFailures > 0) {
@@ -375,11 +438,11 @@ export async function importDeckFromZip(file: File): Promise<ImportedDeckResult>
     root,
     version: summary.version,
     stateJson: JSON.stringify(summary.baseState),
-    sessionDurationMs: 15 * 60_000,
-    timeProportion: 1,
-    sessionProportion: 1,
-    lambda: 0.5,
-    excluded: 0,
+    sessionDurationMs: existingSubject?.sessionDurationMs ?? 15 * 60_000,
+    timeProportion: existingSubject?.timeProportion ?? 1,
+    sessionProportion: existingSubject?.sessionProportion ?? 1,
+    lambda: existingSubject?.lambda ?? 0.5,
+    excluded: existingSubject?.excluded ?? 0,
   });
 
   let mediaJobId: string | null = null;
@@ -417,7 +480,7 @@ export async function importDeckFromZip(file: File): Promise<ImportedDeckResult>
     } satisfies ZipWorkerRequest);
   } else {
     notifyCompletion(
-      `${summary.name} imported`,
+      overwritten ? `${summary.name} updated` : `${summary.name} imported`,
       `Deck ready (${summary.coreFiles.length} files installed).`,
       'success',
     );
@@ -431,6 +494,7 @@ export async function importDeckFromZip(file: File): Promise<ImportedDeckResult>
     coreFileCount: summary.coreFiles.length,
     mediaTotal: summary.mediaCount,
     mediaJobId,
+    overwritten,
   };
 }
 
@@ -493,20 +557,18 @@ export function startServerMediaBackgroundSync(options: {
             const targetPath = `${options.targetRoot}/${item.relativePath}`;
             if (TEXT_EXTENSIONS.test(item.relativePath)) {
               const text = await response.text();
-              await Filesystem.writeFile({
+              await writeFileSafe({
                 directory: Directory.Data,
                 path: targetPath,
                 data: text,
-                recursive: true,
                 encoding: Encoding.UTF8,
               });
             } else {
               const bytes = new Uint8Array(await response.arrayBuffer());
-              await Filesystem.writeFile({
+              await writeFileSafe({
                 directory: Directory.Data,
                 path: targetPath,
                 data: encodeBase64(bytes),
-                recursive: true,
               });
             }
             return item.relativePath;

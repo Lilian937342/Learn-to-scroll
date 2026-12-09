@@ -48,6 +48,7 @@ const importingZip = ref(false);
 const pullingServer = ref(false);
 const startingTest = ref(false);
 const isDragOver = ref(false);
+const overwriteExistingDeck = ref(true);
 const includeServerMedia = ref(true);
 const serverDeckReady = ref(false);
 
@@ -104,7 +105,9 @@ async function processZipFile(file: File | null | undefined) {
   notice.value = null;
 
   try {
-    const result = await importJobs.importDeckFromZip(file);
+    const result = await importJobs.importDeckFromZip(file, {
+      overwrite: overwriteExistingDeck.value,
+    });
     await refreshSubjects();
 
     if (!scroller.isTestSession.value) {
@@ -112,10 +115,11 @@ async function processZipFile(file: File | null | undefined) {
       await scroller.startSessionAndLoadQueue(true);
     }
 
+    const verb = result.overwritten ? 'Overwrote' : 'Imported';
     notice.value =
       result.mediaTotal > 0
-        ? `Imported "${result.name}" (${result.coreFileCount} core files). Importing ${result.mediaTotal} media files in the background.`
-        : `Imported "${result.name}" (${result.coreFileCount} files) and ready to study.`;
+        ? `${verb} "${result.name}" (${result.coreFileCount} core files). Importing ${result.mediaTotal} media files in the background.`
+        : `${verb} "${result.name}" (${result.coreFileCount} files) and ready to study.`;
   } catch (err) {
     if (err instanceof DeckValidationError) {
       validationErrors.value = err.reasons;
@@ -466,6 +470,22 @@ onBeforeUnmount(() => {
                 <span>{{ importingZip ? 'Validating archive…' : 'Import .zip deck' }}</span>
               </button>
             </div>
+
+            <label class="mt-3 flex min-h-[44px] items-center justify-between gap-3 cursor-pointer">
+              <div class="min-w-0">
+                <span class="block text-xs font-medium text-[#141413]">
+                  Overwrite existing deck
+                </span>
+                <span class="block text-[11px] text-[#63635E]">
+                  Replace files in place when a deck with the same ID or name already exists
+                </span>
+              </div>
+              <input
+                v-model="overwriteExistingDeck"
+                type="checkbox"
+                class="h-4 w-4 shrink-0 rounded accent-[#141413] cursor-pointer"
+              />
+            </label>
 
             <!-- Validation Errors -->
             <div
