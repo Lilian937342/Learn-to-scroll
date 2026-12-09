@@ -92,7 +92,7 @@ defineExpose({
         :card="card"
         :is-top="index === 0"
         :is-dragging="index === 0 && gesture.isDragging.value"
-        :should-mount-iframe="index <= 1"
+        :should-mount-iframe="true"
         :active-direction="index === 0 ? gesture.activeDirection.value : null"
         :intent-progress="index === 0 ? gesture.intentProgress.value : 0"
       />

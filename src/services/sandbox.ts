@@ -6,6 +6,7 @@ import {
 import { db, initDatabase } from '@/db/client';
 import { subjectsTable } from '@/db/schema';
 import { getSqlJs } from '@/services/localDatabase';
+import { parseDeckMetadataJson, type DeckMetadata } from '@/types/deckMetadata';
 
 export const DEV_SERVER_SUBJECT_ID = '__dev_server__';
 export const DEV_SERVER_ROOT = 'subjects/__dev_server__';
@@ -219,6 +220,24 @@ export async function hasPulledServerDeck(): Promise<boolean> {
   }
 }
 
+export async function readLocalDeckMetadata(rootPath: string): Promise<DeckMetadata | null> {
+  const cleanRoot = rootPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!cleanRoot) return null;
+
+  try {
+    const file = await Filesystem.readFile({
+      directory: Directory.Data,
+      path: `${cleanRoot}/metadata.json`,
+      encoding: Encoding.UTF8,
+    });
+    const text = file.data instanceof Blob ? await file.data.text() : file.data;
+    const parsed = parseDeckMetadataJson(text);
+    return parsed.valid ? parsed.metadata : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Pulls a deck from a developer HTTP directory-listing server into the isolated
  * `subjects/__dev_server__` test sandbox. Core files (`algorithm.js`, DB, `models/**`)
@@ -353,9 +372,14 @@ onmessage = async (event) => {
     }
 
     if (msg.action === 'queue') {
+      const requestedLimit = Number(msg.payload && msg.payload.limit);
+      const limit =
+        Number.isFinite(requestedLimit) && requestedLimit > 0
+          ? Math.min(50, Math.floor(requestedLimit))
+          : 3;
       const rows = await sendSql(
         'SELECT id, front, back, hint, category, reps, verso_path FROM cards ORDER BY due_at ASC, reps ASC LIMIT ?',
-        [12],
+        [limit],
         'all',
       );
       const queue = (Array.isArray(rows) ? rows : []).map((row) => ({
@@ -696,7 +720,26 @@ export async function seedBuiltInSampleDeck(): Promise<void> {
     }).catch(() => {}),
   ]);
 
+  const sampleMetadata: DeckMetadata = {
+    id: 'sample-core',
+    name: 'Core Concepts',
+    description:
+      'Built-in sample deck demonstrating metadata.json, models/, shared ../ assets, and two-sided cards.',
+    version: '1.0.0',
+    baseState: {
+      schemaVersion: 1,
+      totalReviews: 0,
+    },
+  };
+
   await Promise.all([
+    Filesystem.writeFile({
+      directory: Directory.Data,
+      path: `${root}/metadata.json`,
+      data: JSON.stringify(sampleMetadata, null, 2),
+      recursive: true,
+      encoding: Encoding.UTF8,
+    }),
     Filesystem.writeFile({
       directory: Directory.Data,
       path: `${root}/algorithm.js`,
@@ -757,10 +800,12 @@ export async function seedBuiltInSampleDeck(): Promise<void> {
   await db
     .insert(subjectsTable)
     .values({
-      id: 'sample-core',
-      name: 'Core Concepts',
-      description: 'Built-in sample deck demonstrating models/, shared ../ assets, and two-sided cards.',
+      id: sampleMetadata.id!,
+      name: sampleMetadata.name,
+      description: sampleMetadata.description,
       root,
+      version: sampleMetadata.version,
+      stateJson: JSON.stringify(sampleMetadata.baseState),
       timeProportion: 1,
       sessionProportion: 1,
       lambda: 0.5,

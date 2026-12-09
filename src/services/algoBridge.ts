@@ -387,8 +387,16 @@ export class AlgorithmBridge {
     }
   }
 
-  async getQueue(): Promise<Card[]> {
-    const response = await this.sendWorkerRequest<{ queue?: unknown[] } | unknown[]>('queue', {});
+  async getQueue(limit?: number): Promise<Card[]> {
+    const safeLimit =
+      typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+        ? Math.floor(limit)
+        : undefined;
+    const payload = safeLimit !== undefined ? { limit: safeLimit } : {};
+    const response = await this.sendWorkerRequest<{ queue?: unknown[] } | unknown[]>(
+      'queue',
+      payload,
+    );
     const rawItems = Array.isArray(response)
       ? response
       : isPlainRecord(response) && Array.isArray(response.queue)
@@ -399,8 +407,8 @@ export class AlgorithmBridge {
       .map((item) => normalizeCard(item, this.rootPath))
       .filter((card): card is Card => card !== null);
 
-    this.queue = cards;
-    return cards;
+    this.queue = safeLimit !== undefined ? cards.slice(0, safeLimit) : cards;
+    return this.queue;
   }
 
   async reviewCard(

@@ -25,6 +25,7 @@ const {
   setDirectionLabel,
   normalizeDirectionLabel,
   setDirectionRating,
+  setQueueLimit,
   resetSettings,
 } = useSettings();
 
@@ -37,6 +38,8 @@ const sensitivityOptions: { value: SwipeSensitivity; label: string }[] = [
   { value: 'balanced', label: 'Balanced' },
   { value: 'firm', label: 'Firm' },
 ];
+
+const queueLimitOptions = [2, 3, 4, 5] as const;
 
 function getDirectionIcon(direction: SwipeDirection) {
   switch (direction) {
@@ -214,6 +217,39 @@ onBeforeUnmount(() => {
                 />
               </span>
             </button>
+          </div>
+
+          <!-- Preloaded Queue Limit -->
+          <div class="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-[#141413]">Preloaded cards</p>
+              <p class="mt-0.5 text-xs text-[#63635E] tabular-nums">
+                Queue limit requested from the algorithm and prerendered behind the top card ({{ settings.queueLimit }}).
+              </p>
+            </div>
+
+            <div
+              class="grid grid-cols-4 gap-1 rounded-xl bg-[#F1F1ED] p-1 sm:w-[200px] shrink-0"
+              role="radiogroup"
+              aria-label="Preloaded queue limit"
+            >
+              <button
+                v-for="count in queueLimitOptions"
+                :key="count"
+                type="button"
+                role="radio"
+                :aria-checked="settings.queueLimit === count"
+                class="min-h-[44px] rounded-lg px-2.5 font-mono text-xs font-medium tabular-nums transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                :class="
+                  settings.queueLimit === count
+                    ? 'bg-white text-[#141413] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                    : 'text-[#63635E] hover:text-[#141413]'
+                "
+                @click="setQueueLimit(count)"
+              >
+                {{ count }}
+              </button>
+            </div>
           </div>
         </div>
       </section>

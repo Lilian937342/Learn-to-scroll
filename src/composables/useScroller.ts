@@ -1,12 +1,21 @@
-import { computed, markRaw, ref, shallowReactive, shallowRef } from 'vue';
+import { computed, markRaw, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { getDirectionForRating, getRatingForDirection } from '@/composables/useSettings';
+import {
+  getDirectionForRating,
+  getQueueLimit,
+  getRatingForDirection,
+  useSettings,
+} from '@/composables/useSettings';
 import { listActiveSubjectsWithSessions, type SubjectWithSessions } from '@/db/repositories/subjects';
 import { AlgorithmBridge, type Card, type ReviewMetadata } from '@/services/algoBridge';
 import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
 import { LocalDatabase } from '@/services/localDatabase';
 import { requestHandler, toPlainClone } from '@/services/requestHandler';
-import { DEV_SERVER_ROOT, DEV_SERVER_SUBJECT_ID } from '@/services/sandbox';
+import {
+  DEV_SERVER_ROOT,
+  DEV_SERVER_SUBJECT_ID,
+  readLocalDeckMetadata,
+} from '@/services/sandbox';
 import { ScrollerAlgorithm, type SubjectAlgo } from '@/services/ScrollAlgo';
 import {
   DIRECTIONS,
@@ -80,8 +89,23 @@ export function deriveCardTitle(card: Card, subjectName: string): string {
   return `${subjectName} · ${folder}`;
 }
 
+export function deriveCardKey(card: Card, subjectId: string): string {
+  if (card.id && card.id.trim()) {
+    return `${subjectId}::id::${card.id.trim()}`;
+  }
+  const dataId =
+    typeof card.data.id === 'string' || typeof card.data.id === 'number'
+      ? String(card.data.id)
+      : null;
+  if (dataId) {
+    return `${subjectId}::dataId::${dataId}`;
+  }
+  return `${subjectId}::${card.versoPath}::${JSON.stringify(card.data)}`;
+}
+
 export class CardBridge {
   readonly id: string;
+  readonly cardKey: string;
   readonly card: Card;
   readonly bridge: AlgorithmBridge;
   readonly subjectId: string;
@@ -114,6 +138,7 @@ export class CardBridge {
     this.subjectName = bridge.subjectName;
     this.sequence = options.sequence ?? 1;
     this.onRequestSwipe = options.onRequestSwipe;
+    this.cardKey = deriveCardKey(card, bridge.subjectId);
     this.id = card.id
       ? `${bridge.subjectId}-${card.id}-${generateCardBridgeId().slice(-4)}`
       : generateCardBridgeId();
@@ -383,8 +408,6 @@ export class CardBridge {
   }
 }
 
-const VISIBLE_DEPTH = 4;
-
 const queue = shallowRef<CardBridge[]>([]);
 const algorithm = shallowRef<ScrollerAlgorithm | null>(null);
 const workers = shallowRef<Record<string, AlgorithmBridge>>({});
@@ -403,12 +426,16 @@ const buckets = shallowReactive<Record<SwipeDirection, ScrollerSortedEntry[]>>({
 });
 
 const activeCardsById = new Map<string, CardBridge>();
+const inFlightReviewKeys = new Set<string>();
 const swipeListeners = new Set<(direction: SwipeDirection, cardBridge: CardBridge) => void>();
 
 let cardSequenceCounter = 0;
 let windowListenerBound = false;
+let queueLimitWatcherBound = false;
 let initInFlight: Promise<void> | null = null;
 let queueInFlight: Promise<void> | null = null;
+let refillInFlight: Promise<void> | null = null;
+let refillRequestedAgain = false;
 
 function validateMessage(raw: unknown): ValidatedMessage | null {
   if (!isPlainRecord(raw)) return null;
@@ -599,6 +626,7 @@ function disposeAllWorkers(): void {
   }
   workers.value = {};
   activeCardsById.clear();
+  inFlightReviewKeys.clear();
   queue.value = [];
 }
 
@@ -612,13 +640,16 @@ export function onCardRequestedSwipe(
 }
 
 export function useScroller() {
-  const visibleCards = computed(() => queue.value.slice(0, VISIBLE_DEPTH));
+  const { settings } = useSettings();
+  const visibleCards = computed(() =>
+    queue.value.slice(0, Math.max(1, settings.queueLimit)),
+  );
   const topCard = computed<CardBridge | null>(() => queue.value[0] ?? null);
   const currentSubject = computed<SubjectAlgo | null>(() => {
     if (isTestSession.value && testBridge.value) {
       return {
         id: DEV_SERVER_SUBJECT_ID,
-        name: 'Server Test Deck',
+        name: testBridge.value.subjectName,
         description: testSessionServerUrl.value ?? 'Pulled from local dev server',
         root: DEV_SERVER_ROOT,
         sessionDurationMs: 15 * 60_000,
@@ -690,38 +721,58 @@ export function useScroller() {
     return initInFlight;
   }
 
+  function getActiveBridge(): AlgorithmBridge | null {
+    return isTestSession.value
+      ? testBridge.value
+      : (algorithm.value?.currentSubject?.bridge ?? null);
+  }
+
+  function createCardBridge(card: Card, bridge: AlgorithmBridge): CardBridge {
+    cardSequenceCounter += 1;
+    const cardBridge = markRaw(
+      new CardBridge(card, bridge, {
+        sequence: cardSequenceCounter,
+        onRequestSwipe: notifyCardSwipeRequest,
+      }),
+    );
+    activeCardsById.set(cardBridge.id, cardBridge);
+    return cardBridge;
+  }
+
+  /**
+   * Replaces the queue cleanly from the active worker using the configured `queueLimit`.
+   */
   async function updateQueue(): Promise<CardBridge[]> {
     if (queueInFlight) {
       await queueInFlight;
       return queue.value;
     }
 
-    const currentBridge = isTestSession.value
-      ? testBridge.value
-      : (algorithm.value?.currentSubject?.bridge ?? null);
+    const currentBridge = getActiveBridge();
     if (!currentBridge) {
       queue.value = [];
       return [];
     }
 
+    const limit = getQueueLimit();
+
     queueInFlight = (async () => {
       loading.value = true;
       error.value = null;
       try {
-        const rawCards = await currentBridge.getQueue();
+        const rawCards = await currentBridge.getQueue(limit);
         activeCardsById.clear();
 
-        const nextQueue = rawCards.map((card) => {
-          cardSequenceCounter += 1;
-          const cardBridge = markRaw(
-            new CardBridge(card, currentBridge, {
-              sequence: cardSequenceCounter,
-              onRequestSwipe: notifyCardSwipeRequest,
-            }),
-          );
-          activeCardsById.set(cardBridge.id, cardBridge);
-          return cardBridge;
-        });
+        const seenKeys = new Set<string>();
+        const nextQueue: CardBridge[] = [];
+
+        for (const card of rawCards) {
+          if (nextQueue.length >= limit) break;
+          const key = deriveCardKey(card, currentBridge.subjectId);
+          if (seenKeys.has(key) || inFlightReviewKeys.has(key)) continue;
+          seenKeys.add(key);
+          nextQueue.push(createCardBridge(card, currentBridge));
+        }
 
         queue.value = nextQueue;
       } catch (err) {
@@ -736,6 +787,77 @@ export function useScroller() {
 
     await queueInFlight;
     return queue.value;
+  }
+
+  /**
+   * Non-destructively tops up the preloaded queue behind the top card as cards are reviewed.
+   * Existing prerendered `CardBridge` instances stay mounted untouched so there is zero iframe
+   * reload or visual flicker when promoting cards.
+   */
+  async function replenishQueue(): Promise<void> {
+    if (refillInFlight) {
+      refillRequestedAgain = true;
+      return refillInFlight;
+    }
+
+    const runPass = async (): Promise<void> => {
+      const currentBridge = getActiveBridge();
+      if (!currentBridge) return;
+
+      const limit = getQueueLimit();
+      if (queue.value.length >= limit) return;
+
+      try {
+        const rawCards = await currentBridge.getQueue(limit);
+
+        // Verify the active bridge did not change while awaiting the worker
+        if (getActiveBridge() !== currentBridge) return;
+
+        const existingKeys = new Set(queue.value.map((c) => c.cardKey));
+        const additions: CardBridge[] = [];
+
+        for (const card of rawCards) {
+          if (queue.value.length + additions.length >= limit) break;
+          const key = deriveCardKey(card, currentBridge.subjectId);
+          if (existingKeys.has(key) || inFlightReviewKeys.has(key)) continue;
+          existingKeys.add(key);
+          additions.push(createCardBridge(card, currentBridge));
+        }
+
+        if (additions.length > 0) {
+          queue.value = [...queue.value, ...additions];
+        } else if (queue.value.length === 0 && !isTestSession.value && algorithm.value) {
+          // Current subject has no remaining due cards; advance to the next scheduled subject
+          await startSessionAndLoadQueue(true);
+        }
+      } catch (err) {
+        console.error('[useScroller] Background queue replenish failed:', err);
+      }
+    };
+
+    refillInFlight = (async () => {
+      do {
+        refillRequestedAgain = false;
+        await runPass();
+      } while (refillRequestedAgain);
+    })().finally(() => {
+      refillInFlight = null;
+    });
+
+    return refillInFlight;
+  }
+
+  if (!queueLimitWatcherBound) {
+    queueLimitWatcherBound = true;
+    watch(
+      () => settings.queueLimit,
+      (nextLimit) => {
+        if (!ready.value || !getActiveBridge()) return;
+        if (queue.value.length < nextLimit) {
+          void replenishQueue();
+        }
+      },
+    );
   }
 
   async function startSessionAndLoadQueue(forceNext = false): Promise<void> {
@@ -763,9 +885,10 @@ export function useScroller() {
       ensureWindowMessageListener();
       disposeTestBridge();
 
-      const [workerBlob, localDb] = await Promise.all([
+      const [workerBlob, localDb, deckMeta] = await Promise.all([
         readWorkerBlob(DEV_SERVER_ROOT),
         openSubjectLocalDatabase(DEV_SERVER_ROOT),
+        readLocalDeckMetadata(DEV_SERVER_ROOT),
       ]);
 
       if (!workerBlob) {
@@ -779,8 +902,8 @@ export function useScroller() {
         new AlgorithmBridge(workerBlob, localDb, {
           rootPath: DEV_SERVER_ROOT,
           subjectId: DEV_SERVER_SUBJECT_ID,
-          subjectName: 'Server Test Deck',
-          initialState: {},
+          subjectName: deckMeta?.name || 'Server Test Deck',
+          initialState: deckMeta?.baseState ?? {},
           onMessageEvent: messageHandler,
           onWorkerError: (err) => {
             error.value = `Test server worker error: ${err.message}`;
@@ -791,6 +914,7 @@ export function useScroller() {
       testBridge.value = bridge;
       isTestSession.value = true;
       testSessionServerUrl.value = serverUrl ?? testSessionServerUrl.value;
+      inFlightReviewKeys.clear();
       resetHistory();
       ready.value = true;
 
@@ -812,6 +936,7 @@ export function useScroller() {
     testSessionServerUrl.value = null;
     resetHistory();
     activeCardsById.clear();
+    inFlightReviewKeys.clear();
     queue.value = [];
     await initSubjects();
     await startSessionAndLoadQueue(true);
@@ -842,21 +967,19 @@ export function useScroller() {
 
     void triggerSortHaptic(direction);
 
-    void current.review(rating).catch((err) => {
-      console.error(`[useScroller] Review failed for card "${current.id}":`, err);
-    });
+    // Track this card while its review RPC is in flight, then immediately replenish the preloaded queue
+    const reviewKey = current.cardKey;
+    inFlightReviewKeys.add(reviewKey);
 
-    if (queue.value.length === 0) {
-      if (isTestSession.value && testBridge.value) {
-        void updateQueue().catch((err) => {
-          console.error('[useScroller] Failed to refresh test session queue:', err);
-        });
-      } else if (algorithm.value) {
-        void startSessionAndLoadQueue(true).catch((err) => {
-          console.error('[useScroller] Failed to advance to next session:', err);
-        });
-      }
-    }
+    void current
+      .review(rating)
+      .catch((err) => {
+        console.error(`[useScroller] Review failed for card "${current.id}":`, err);
+      })
+      .finally(() => {
+        inFlightReviewKeys.delete(reviewKey);
+        void replenishQueue();
+      });
 
     return entry;
   }
@@ -940,6 +1063,7 @@ export function useScroller() {
     startTestSession,
     exitTestSession,
     updateQueue,
+    replenishQueue,
     swipeTopCard,
     undoLastSwipe,
     restoreFromBucket,

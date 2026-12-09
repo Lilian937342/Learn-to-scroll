@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { parseDeckMetadataJson } from '@/types/deckMetadata';
 
 export interface ExtractedZipFile {
   relativePath: string;
@@ -11,6 +12,7 @@ export interface ZipInspectionSummary {
   name: string;
   description: string;
   version: string;
+  baseState: Record<string, unknown>;
   suggestedId: string;
   dbFileName: string;
   modelNames: string[];
@@ -215,6 +217,11 @@ async function handleInspect(jobId: string, file: File): Promise<void> {
 
   const errors: string[] = [];
 
+  const metadataFile = normalizedFiles.find((f) => f.relativePath === 'metadata.json');
+  if (!metadataFile) {
+    errors.push('Missing required "metadata.json" at the deck root.');
+  }
+
   const algorithmFile = normalizedFiles.find((f) => f.relativePath === 'algorithm.js');
   if (!algorithmFile) {
     errors.push('Missing required "algorithm.js" at the deck root.');
@@ -232,6 +239,25 @@ async function handleInspect(jobId: string, file: File): Promise<void> {
     errors.push('Missing required "models/" folder.');
   }
 
+  // Validate metadata.json contents if the file is present
+  let parsedMetadata: {
+    id?: string;
+    name: string;
+    description: string;
+    version: string;
+    baseState: Record<string, unknown>;
+  } | null = null;
+
+  if (metadataFile) {
+    const rawMetaText = await metadataFile.entry.async('string');
+    const metaResult = parseDeckMetadataJson(rawMetaText);
+    if (metaResult.valid) {
+      parsedMetadata = metaResult.metadata;
+    } else {
+      errors.push(...metaResult.errors);
+    }
+  }
+
   // Collect any top-level or nested model directories containing HTML entries for informational display only
   const detectedModels = new Set<string>();
   for (const fileItem of modelFiles) {
@@ -243,7 +269,7 @@ async function handleInspect(jobId: string, file: File): Promise<void> {
     }
   }
 
-  if (errors.length > 0) {
+  if (errors.length > 0 || !parsedMetadata) {
     postMessage({
       type: 'inspected',
       jobId,
@@ -255,29 +281,12 @@ async function handleInspect(jobId: string, file: File): Promise<void> {
 
   const mediaEntries: MediaZipEntry[] = [];
   const coreEntries: Array<{ relativePath: string; entry: JSZip.JSZipObject }> = [];
-  let manifestEntry: JSZip.JSZipObject | null = null;
 
   for (const fileItem of normalizedFiles) {
     if (fileItem.relativePath.startsWith('media/')) {
       mediaEntries.push(fileItem);
     } else {
       coreEntries.push(fileItem);
-      if (fileItem.relativePath === 'manifest.json') {
-        manifestEntry = fileItem.entry;
-      }
-    }
-  }
-
-  // Extract optional manifest metadata and all core files in parallel batches
-  let manifestData: Record<string, unknown> = {};
-  if (manifestEntry) {
-    try {
-      const parsed = JSON.parse(await manifestEntry.async('string'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        manifestData = parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Ignore malformed optional manifest.json
     }
   }
 
@@ -300,25 +309,13 @@ async function handleInspect(jobId: string, file: File): Promise<void> {
     });
   }
 
-  const nameFromManifest =
-    typeof manifestData.name === 'string' && manifestData.name.trim()
-      ? manifestData.name.trim()
-      : null;
-  const descFromManifest =
-    typeof manifestData.description === 'string' ? manifestData.description.trim() : '';
-  const versionFromManifest =
-    typeof manifestData.version === 'string' && manifestData.version.trim()
-      ? manifestData.version.trim()
-      : '1.0';
-  const idFromManifest =
-    typeof manifestData.id === 'string' && manifestData.id.trim()
-      ? deriveSlug(manifestData.id)
-      : null;
-
   const fallbackName = wrapperPrefix
     ? deriveDisplayName(wrapperPrefix.replace(/\/$/, ''))
     : deriveDisplayName(file.name);
-  const deckName = nameFromManifest ?? fallbackName;
+  const deckName = parsedMetadata.name || fallbackName;
+  const suggestedId = parsedMetadata.id
+    ? deriveSlug(parsedMetadata.id)
+    : deriveSlug(deckName || file.name);
 
   postMessage({
     type: 'inspected',
@@ -326,9 +323,10 @@ async function handleInspect(jobId: string, file: File): Promise<void> {
     valid: true,
     summary: {
       name: deckName,
-      description: descFromManifest || `Imported from ${file.name}.`,
-      version: versionFromManifest,
-      suggestedId: idFromManifest ?? deriveSlug(deckName || file.name),
+      description: parsedMetadata.description,
+      version: parsedMetadata.version,
+      baseState: parsedMetadata.baseState,
+      suggestedId,
       dbFileName: dbFile!.relativePath,
       modelNames: Array.from(detectedModels).sort(),
       coreFiles,

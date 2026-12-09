@@ -452,7 +452,7 @@ onBeforeUnmount(() => {
                 Drop a .zip deck here or browse files
               </p>
               <p class="mt-1 font-mono text-[11px] leading-relaxed text-[#7A7A74]">
-                algorithm.js · *.sqlite / *.db · models/&lt;app&gt;/ · media/
+                metadata.json · algorithm.js · *.sqlite / *.db · models/ · media/
               </p>
 
               <button

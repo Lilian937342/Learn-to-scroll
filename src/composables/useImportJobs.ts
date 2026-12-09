@@ -374,7 +374,7 @@ export async function importDeckFromZip(file: File): Promise<ImportedDeckResult>
     description: summary.description,
     root,
     version: summary.version,
-    stateJson: '{}',
+    stateJson: JSON.stringify(summary.baseState),
     sessionDurationMs: 15 * 60_000,
     timeProportion: 1,
     sessionProportion: 1,

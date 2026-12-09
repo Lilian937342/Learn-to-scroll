@@ -16,6 +16,7 @@ export interface AppSettings {
   hapticsEnabled: boolean;
   swipeSensitivity: SwipeSensitivity;
   showCompassHints: boolean;
+  queueLimit: number;
   directionLabels: Record<SwipeDirection, string>;
   directionRatings: Record<SwipeDirection, ReviewRating>;
   devServerUrl: string;
@@ -25,11 +26,15 @@ const PREFERENCES_KEY = 'app_settings';
 const LEGACY_STORAGE_KEY = 'quadsort:settings:v1';
 
 export const DEFAULT_DEV_SERVER_URL = 'http://10.70.182.55:8081/';
+export const DEFAULT_QUEUE_LIMIT = 3;
+export const MIN_QUEUE_LIMIT = 1;
+export const MAX_QUEUE_LIMIT = 8;
 
 const DEFAULT_SETTINGS: AppSettings = {
   hapticsEnabled: true,
   swipeSensitivity: 'balanced',
   showCompassHints: true,
+  queueLimit: DEFAULT_QUEUE_LIMIT,
   directionLabels: {
     up: DIRECTION_CONFIG.up.label,
     right: DIRECTION_CONFIG.right.label,
@@ -62,6 +67,12 @@ function normalizeDirectionRatings(
   };
 }
 
+function normalizeQueueLimit(raw: unknown): number {
+  const numeric = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(numeric)) return DEFAULT_QUEUE_LIMIT;
+  return Math.min(MAX_QUEUE_LIMIT, Math.max(MIN_QUEUE_LIMIT, Math.round(numeric)));
+}
+
 function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
   return {
     hapticsEnabled:
@@ -78,6 +89,10 @@ function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
       typeof parsed.showCompassHints === 'boolean'
         ? parsed.showCompassHints
         : DEFAULT_SETTINGS.showCompassHints,
+    queueLimit:
+      parsed.queueLimit !== undefined
+        ? normalizeQueueLimit(parsed.queueLimit)
+        : DEFAULT_SETTINGS.queueLimit,
     directionLabels: {
       up: parsed.directionLabels?.up?.trim() || DEFAULT_SETTINGS.directionLabels.up,
       right: parsed.directionLabels?.right?.trim() || DEFAULT_SETTINGS.directionLabels.right,
@@ -97,6 +112,7 @@ function createSettingsSnapshot(source: AppSettings): AppSettings {
     hapticsEnabled: source.hapticsEnabled,
     swipeSensitivity: source.swipeSensitivity,
     showCompassHints: source.showCompassHints,
+    queueLimit: normalizeQueueLimit(source.queueLimit),
     directionLabels: { ...source.directionLabels },
     directionRatings: { ...source.directionRatings },
     devServerUrl: source.devServerUrl,
@@ -107,6 +123,7 @@ function applyNormalizedSettings(normalized: AppSettings): void {
   settings.hapticsEnabled = normalized.hapticsEnabled;
   settings.swipeSensitivity = normalized.swipeSensitivity;
   settings.showCompassHints = normalized.showCompassHints;
+  settings.queueLimit = normalized.queueLimit;
   settings.directionLabels.up = normalized.directionLabels.up;
   settings.directionLabels.right = normalized.directionLabels.right;
   settings.directionLabels.down = normalized.directionLabels.down;
@@ -192,6 +209,10 @@ export function getDirectionForRating(rating: ReviewRating): SwipeDirection {
   return 'right';
 }
 
+export function getQueueLimit(): number {
+  return normalizeQueueLimit(settings.queueLimit);
+}
+
 export function useSettings() {
   const swipeThresholdPx = computed(() => SENSITIVITY_THRESHOLDS[settings.swipeSensitivity]);
 
@@ -200,6 +221,7 @@ export function useSettings() {
       settings.hapticsEnabled !== DEFAULT_SETTINGS.hapticsEnabled ||
       settings.swipeSensitivity !== DEFAULT_SETTINGS.swipeSensitivity ||
       settings.showCompassHints !== DEFAULT_SETTINGS.showCompassHints ||
+      settings.queueLimit !== DEFAULT_SETTINGS.queueLimit ||
       settings.directionLabels.up !== DEFAULT_SETTINGS.directionLabels.up ||
       settings.directionLabels.right !== DEFAULT_SETTINGS.directionLabels.right ||
       settings.directionLabels.down !== DEFAULT_SETTINGS.directionLabels.down ||
@@ -211,6 +233,10 @@ export function useSettings() {
       settings.devServerUrl !== DEFAULT_SETTINGS.devServerUrl
     );
   });
+
+  function setQueueLimit(value: number) {
+    settings.queueLimit = normalizeQueueLimit(value);
+  }
 
   function setDevServerUrl(value: string) {
     settings.devServerUrl = value.trim();
@@ -261,6 +287,8 @@ export function useSettings() {
     getDirectionMeta,
     getRatingForDirection,
     getDirectionForRating,
+    getQueueLimit,
+    setQueueLimit,
     setDirectionLabel,
     normalizeDirectionLabel,
     setDirectionRating,
