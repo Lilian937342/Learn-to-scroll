@@ -348,7 +348,7 @@ function applyInlinedAssets(
   styleRefs: ExtractedRef[],
   scriptRefs: ExtractedRef[],
   textByPath: Map<string, string | null>,
-  flipSide?: 'front' | 'back',
+  options: { flipSide?: 'front' | 'back'; lockScroll?: boolean } = {},
 ): Blob {
   let html = injectBaseTag(rawHtml, baseUrl);
 
@@ -369,13 +369,15 @@ function applyInlinedAssets(
     }
   }
 
-  if (flipSide) {
-    html = injectFlipScript(html, flipSide);
+  if (options.flipSide) {
+    html = injectFlipScript(html, options.flipSide);
   }
-  if (/<\/html>/i.test(html)) {
-    html = html.replace(/<\/html>/i, (match) => `<style>${BASE_STYLES}</style>${match}`);
-  } else {
-    html = `${html}<style>${BASE_STYLES}</style>`;
+  if (options.lockScroll !== false) {
+    if (/<\/html>/i.test(html)) {
+      html = html.replace(/<\/html>/i, (match) => `<style>${BASE_STYLES}</style>${match}`);
+    } else {
+      html = `${html}<style>${BASE_STYLES}</style>`;
+    }
   }
   return new Blob([html], { type: 'text/html;charset=utf-8' });
 }
@@ -462,7 +464,7 @@ export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlo
     frontRefs.styleRefs,
     frontRefs.scriptRefs,
     textByPath,
-    isFlip ? 'front' : undefined,
+    { flipSide: isFlip ? 'front' : undefined, lockScroll: true },
   );
 
   const back =
@@ -473,7 +475,7 @@ export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlo
           backRefs.styleRefs,
           backRefs.scriptRefs,
           textByPath,
-          'back',
+          { flipSide: 'back', lockScroll: true },
         )
       : null;
 
@@ -482,6 +484,99 @@ export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlo
     front,
     back,
   };
+}
+
+const WEBAPP_ENTRY_CANDIDATES = ['index.html', 'app.html', 'front.html'] as const;
+
+async function readWebappEntryHtml(
+  directory: Directory,
+  basePath: string,
+): Promise<string | null> {
+  try {
+    const listing = await Filesystem.readdir({ directory, path: basePath });
+    const names = new Set(listing.files.map((entry) => entry.name));
+    const entryName = WEBAPP_ENTRY_CANDIDATES.find((candidate) => names.has(candidate));
+    if (!entryName) return null;
+    return await readUtf8File(directory, `${basePath}/${entryName}`);
+  } catch {
+    for (const candidate of WEBAPP_ENTRY_CANDIDATES) {
+      const content = await tryReadUtf8File(directory, `${basePath}/${candidate}`);
+      if (content !== null) return content;
+    }
+    return null;
+  }
+}
+
+/**
+ * Checks whether a deck root contains a `/settings` webapp (`index.html`, `app.html`, or `front.html`).
+ */
+export async function hasDeckSettingsApp(
+  subjectRoot: string,
+  directory: Directory = Directory.Data,
+): Promise<boolean> {
+  const cleanRoot = normalizeDataRelativePath(subjectRoot);
+  if (!cleanRoot) return false;
+
+  const settingsDir = `${cleanRoot}/settings`;
+  try {
+    const listing = await Filesystem.readdir({ directory, path: settingsDir });
+    const names = new Set(listing.files.map((entry) => entry.name));
+    return WEBAPP_ENTRY_CANDIDATES.some((candidate) => names.has(candidate));
+  } catch {
+    for (const candidate of WEBAPP_ENTRY_CANDIDATES) {
+      const found = await tryReadUtf8File(directory, `${settingsDir}/${candidate}`);
+      if (found !== null) return true;
+    }
+    return false;
+  }
+}
+
+/**
+ * Generates an inlined HTML `Blob` for a standalone deck webapp (such as `/settings`),
+ * preserving natural document scrolling and exposing `<base href>` to the subject's media folder.
+ */
+export async function generateWebappBlob(root: IframeRoot): Promise<Blob> {
+  const basePath = normalizeDataRelativePath(root.path);
+  if (!basePath) {
+    throw new Error('Cannot generate webapp iframe blob: empty path.');
+  }
+
+  const subjectRoot = inferSubjectRoot(basePath, root.subjectRoot);
+  const pathOptions: ConfinedPathOptions = {
+    maxAncestorDepth: root.maxAncestorDepth ?? DEFAULT_MAX_ANCESTOR_DEPTH,
+    boundaryRoot: subjectRoot,
+  };
+
+  const [baseUrl, rawHtml] = await Promise.all([
+    resolveIframeBaseUrl(root),
+    readWebappEntryHtml(root.directory, basePath),
+  ]);
+
+  if (rawHtml === null) {
+    throw new Error(`No index.html, app.html, or front.html found in "${basePath}".`);
+  }
+
+  const refs = collectRefs(rawHtml, basePath, pathOptions);
+  const uniqueTextPaths = Array.from(
+    new Set([...refs.styleRefs.map((s) => s.path), ...refs.scriptRefs.map((s) => s.path)]),
+  );
+
+  const textEntries = await Promise.all(
+    uniqueTextPaths.map(async (path) => {
+      try {
+        const content = await readUtf8File(root.directory, path);
+        return [path, content] as const;
+      } catch (error) {
+        console.warn(`[iframeLoader] Failed to inline webapp asset "${path}":`, error);
+        return [path, null] as const;
+      }
+    }),
+  );
+
+  const textByPath = new Map<string, string | null>(textEntries);
+  return applyInlinedAssets(rawHtml, baseUrl, refs.styleRefs, refs.scriptRefs, textByPath, {
+    lockScroll: false,
+  });
 }
 
 /**

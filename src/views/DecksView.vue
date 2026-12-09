@@ -13,6 +13,7 @@ import {
   RefreshCw,
   RotateCw,
   Server,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
@@ -29,8 +30,11 @@ import {
   updateSubjectParams,
   type SubjectWithSessions,
 } from '@/db/repositories/subjects';
+import { hasDeckSettingsApp } from '@/services/iframeLoader';
 import { navigateBack } from '@/services/navigation';
 import {
+  DEV_SERVER_ROOT,
+  DEV_SERVER_SUBJECT_ID,
   hasPulledServerDeck,
   pullDeckFromServer,
   removeSubjectDirectory,
@@ -51,6 +55,7 @@ const isDragOver = ref(false);
 const overwriteExistingDeck = ref(true);
 const includeServerMedia = ref(true);
 const serverDeckReady = ref(false);
+const serverDeckHasSettings = ref(false);
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const notice = ref<string | null>(null);
@@ -58,6 +63,7 @@ const viewError = ref<string | null>(null);
 const validationErrors = ref<string[]>([]);
 const expandedStateIds = reactive<Record<string, boolean>>({});
 const reloadingIds = reactive<Record<string, boolean>>({});
+const hasSettingsById = reactive<Record<string, boolean>>({});
 
 const activeSubjects = computed(() => subjects.value.filter((s) => s.excluded === 0));
 
@@ -81,15 +87,28 @@ function handleBack() {
 async function refreshSubjects() {
   try {
     viewError.value = null;
-    const [allSubjects, hasServerDeck] = await Promise.all([
+    const [allSubjects, hasServerDeck, serverHasSettings] = await Promise.all([
       listAllSubjectsWithSessions(),
       hasPulledServerDeck(),
+      hasDeckSettingsApp(DEV_SERVER_ROOT),
     ]);
     subjects.value = allSubjects;
     serverDeckReady.value = hasServerDeck;
+    serverDeckHasSettings.value = hasServerDeck && serverHasSettings;
+
+    const settingsChecks = await Promise.all(
+      allSubjects.map(async (subject) => [subject.id, await hasDeckSettingsApp(subject.root)] as const),
+    );
+    for (const [id, available] of settingsChecks) {
+      hasSettingsById[id] = available;
+    }
   } catch (err) {
     viewError.value = err instanceof Error ? err.message : 'Unable to load subjects from SQLite.';
   }
+}
+
+function openDeckSettings(subjectId: string) {
+  void router.push({ name: 'deck-settings', params: { subjectId } });
 }
 
 function openZipPicker() {
@@ -158,6 +177,7 @@ async function handlePullFromServer(): Promise<boolean> {
     });
     setDevServerUrl(result.serverUrl);
     serverDeckReady.value = true;
+    serverDeckHasSettings.value = await hasDeckSettingsApp(DEV_SERVER_ROOT);
 
     notice.value =
       result.mediaJobId && result.mediaFileCount > 0
@@ -456,7 +476,7 @@ onBeforeUnmount(() => {
                 Drop a .zip deck here or browse files
               </p>
               <p class="mt-1 font-mono text-[11px] leading-relaxed text-[#7A7A74]">
-                metadata.json · algorithm.js · *.sqlite / *.db · models/ · media/
+                metadata.json · algorithm.js · *.sqlite / *.db · models/ · media/ · settings/
               </p>
 
               <button
@@ -666,18 +686,29 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div class="flex items-center justify-between gap-4 px-5 py-3.5 text-xs text-[#63635E]">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs text-[#63635E]">
               <span class="tabular-nums">
                 {{ serverDeckReady ? 'Server deck cached locally' : 'No server deck pulled yet' }}
               </span>
-              <button
-                type="button"
-                :disabled="busy"
-                class="font-medium text-[#52524E] transition-colors hover:text-[#141413] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                @click="handleRestoreBuiltInSample"
-              >
-                Restore sample
-              </button>
+              <div class="flex items-center gap-3">
+                <button
+                  v-if="serverDeckReady && serverDeckHasSettings"
+                  type="button"
+                  class="inline-flex min-h-[44px] items-center gap-1.5 font-medium text-[#141413] transition-colors hover:text-[#1D4ED8] cursor-pointer whitespace-nowrap"
+                  @click="openDeckSettings(DEV_SERVER_SUBJECT_ID)"
+                >
+                  <SlidersHorizontal class="h-3.5 w-3.5 shrink-0" />
+                  <span>Dashboard</span>
+                </button>
+                <button
+                  type="button"
+                  :disabled="busy"
+                  class="min-h-[44px] font-medium text-[#52524E] transition-colors hover:text-[#141413] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  @click="handleRestoreBuiltInSample"
+                >
+                  Restore sample
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -856,10 +887,20 @@ onBeforeUnmount(() => {
 
               <!-- Footer Actions -->
               <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[#EAEAE5] pt-3">
-                <div class="flex items-center gap-1">
+                <div class="flex flex-wrap items-center gap-1">
+                  <button
+                    v-if="hasSettingsById[subject.id]"
+                    type="button"
+                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#F1F1ED] px-3 text-xs font-medium text-[#141413] transition-colors hover:bg-[#E5E5E0] cursor-pointer whitespace-nowrap"
+                    @click="openDeckSettings(subject.id)"
+                  >
+                    <SlidersHorizontal class="h-3.5 w-3.5 shrink-0" />
+                    <span>Dashboard</span>
+                  </button>
+
                   <button
                     type="button"
-                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F7F7F5] hover:text-[#141413] cursor-pointer"
+                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F7F7F5] hover:text-[#141413] cursor-pointer whitespace-nowrap"
                     @click="toggleStateInspector(subject.id)"
                   >
                     <ChevronUp v-if="expandedStateIds[subject.id]" class="h-3.5 w-3.5" />
@@ -871,7 +912,7 @@ onBeforeUnmount(() => {
                     v-if="scroller.workers.value[subject.id]"
                     type="button"
                     :disabled="Boolean(reloadingIds[subject.id])"
-                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F7F7F5] hover:text-[#141413] disabled:opacity-50 cursor-pointer"
+                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F7F7F5] hover:text-[#141413] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                     @click="handleReloadWorker(subject.id)"
                   >
                     <RotateCw

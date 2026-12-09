@@ -1047,6 +1047,7 @@ export function useScroller() {
     currentSubject,
     algorithm,
     workers,
+    testBridge,
     isTestSession,
     testSessionServerUrl,
     ready,

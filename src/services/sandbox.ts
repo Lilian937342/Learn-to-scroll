@@ -631,6 +631,357 @@ const BUILTIN_FLIP_BACK_HTML = `<!doctype html>
   </body>
 </html>`;
 
+const BUILTIN_SETTINGS_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="header">
+        <div>
+          <h1 id="deckTitle" class="title">Deck Dashboard</h1>
+          <p id="deckMeta" class="subtitle">Loading deck metadata…</p>
+        </div>
+      </header>
+
+      <section class="metrics" aria-label="Deck metrics">
+        <div class="metric">
+          <span class="metric-label">Total cards</span>
+          <strong id="cardCount" class="metric-value">—</strong>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Total reviews</span>
+          <strong id="reviewCount" class="metric-value">—</strong>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Daily goal</span>
+          <strong id="goalPreview" class="metric-value">—</strong>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Deck state settings">
+        <h2 class="section-title">Algorithm state</h2>
+        <p class="section-desc">
+          Changes here are saved directly to this deck's state attribute in the database and pushed live to the algorithm worker.
+        </p>
+
+        <form id="stateForm" class="form">
+          <label class="field">
+            <span class="field-label">Daily review goal</span>
+            <input id="dailyGoalInput" type="number" min="1" max="500" step="1" class="input" />
+          </label>
+
+          <label class="field-row">
+            <span>
+              <span class="field-label">Show hints on cards</span>
+              <span class="field-help">Stored in the deck state object</span>
+            </span>
+            <input id="showHintsInput" type="checkbox" class="checkbox" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">Custom note</span>
+            <input id="noteInput" type="text" placeholder="Optional note saved in state" class="input" />
+          </label>
+
+          <div class="form-actions">
+            <button type="submit" id="saveBtn" class="btn primary">Save state</button>
+            <button type="button" id="resetBtn" class="btn">Reset defaults</button>
+            <span id="statusText" class="status" role="status"></span>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel" aria-label="Raw deck state">
+        <h2 class="section-title">Persisted state JSON</h2>
+        <pre id="stateJson" class="code">{}</pre>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>`;
+
+const BUILTIN_SETTINGS_CSS = `* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  min-height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "DM Sans", sans-serif;
+  background: #f7f7f5;
+  color: #141413;
+}
+.page {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #63635e;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.metric {
+  background: #ffffff;
+  border: 1px solid #e5e5e0;
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.metric-label {
+  font-size: 12px;
+  color: #63635e;
+}
+.metric-value {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.panel {
+  background: #ffffff;
+  border: 1px solid #e5e5e0;
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.section-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.section-desc {
+  font-size: 12px;
+  color: #63635e;
+  line-height: 1.5;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.field-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+.field-help {
+  display: block;
+  font-size: 11px;
+  color: #63635e;
+  margin-top: 2px;
+}
+.input {
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid #e2e2dc;
+  border-radius: 12px;
+  background: #f7f7f5;
+  color: #141413;
+  font-size: 13px;
+}
+.input:focus {
+  outline: none;
+  border-color: #141413;
+  background: #ffffff;
+}
+.checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: #141413;
+}
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+.btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid #e2e2dc;
+  background: #ffffff;
+  color: #141413;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn.primary {
+  background: #141413;
+  border-color: #141413;
+  color: #ffffff;
+}
+.status {
+  font-size: 12px;
+  color: #285936;
+}
+.code {
+  background: #f7f7f5;
+  border: 1px solid #eaeae5;
+  border-radius: 12px;
+  padding: 14px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+@media (max-width: 540px) {
+  .metrics {
+    grid-template-columns: 1fr;
+  }
+}
+`;
+
+const BUILTIN_SETTINGS_JS = `let currentState = {};
+let reqSeq = 0;
+const pending = new Map();
+
+function callHost(action, payload = {}) {
+  const requestId = 'set-' + Date.now() + '-' + (++reqSeq);
+  return new Promise((resolve, reject) => {
+    pending.set(requestId, { resolve, reject });
+    window.parent.postMessage({ requestId, action, payload }, '*');
+  });
+}
+
+function renderState(state) {
+  currentState = state && typeof state === 'object' ? { ...state } : {};
+  const goalInput = document.getElementById('dailyGoalInput');
+  const hintsInput = document.getElementById('showHintsInput');
+  const noteInput = document.getElementById('noteInput');
+  const goalPreview = document.getElementById('goalPreview');
+  const stateJson = document.getElementById('stateJson');
+
+  const dailyGoal = Number(currentState.dailyGoal ?? 20);
+  if (goalInput) goalInput.value = String(Number.isFinite(dailyGoal) ? dailyGoal : 20);
+  if (hintsInput) hintsInput.checked = currentState.showHints !== false;
+  if (noteInput) noteInput.value = typeof currentState.note === 'string' ? currentState.note : '';
+  if (goalPreview) goalPreview.textContent = String(Number.isFinite(dailyGoal) ? dailyGoal : 20);
+  if (stateJson) stateJson.textContent = JSON.stringify(currentState, null, 2);
+}
+
+async function loadMetrics() {
+  try {
+    const rows = await callHost('sql', {
+      sql: 'SELECT COUNT(*), COALESCE(SUM(reps), 0) FROM cards',
+      params: [],
+      method: 'get',
+    });
+    const cardCount = document.getElementById('cardCount');
+    const reviewCount = document.getElementById('reviewCount');
+    if (Array.isArray(rows)) {
+      if (cardCount) cardCount.textContent = String(rows[0] ?? 0);
+      if (reviewCount) reviewCount.textContent = String(rows[1] ?? 0);
+    }
+  } catch {
+    // Deck may not have a cards table
+  }
+}
+
+window.addEventListener('message', (event) => {
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.action === 'response' && msg.requestId) {
+    const waiter = pending.get(msg.requestId);
+    if (!waiter) return;
+    pending.delete(msg.requestId);
+    if (msg.error) waiter.reject(new Error(String(msg.error)));
+    else waiter.resolve(msg.payload);
+    return;
+  }
+
+  if (msg.action === 'state' && msg.payload) {
+    const title = document.getElementById('deckTitle');
+    const meta = document.getElementById('deckMeta');
+    if (title && msg.payload.subjectName) title.textContent = msg.payload.subjectName;
+    if (meta) {
+      const version = msg.payload.version ? 'v' + msg.payload.version : '';
+      const desc = msg.payload.description || '';
+      meta.textContent = [version, desc].filter(Boolean).join(' · ');
+    }
+    renderState(msg.payload.state || {});
+    void loadMetrics();
+  }
+});
+
+const statusText = document.getElementById('statusText');
+const form = document.getElementById('stateForm');
+const resetBtn = document.getElementById('resetBtn');
+
+form?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const goalInput = document.getElementById('dailyGoalInput');
+  const hintsInput = document.getElementById('showHintsInput');
+  const noteInput = document.getElementById('noteInput');
+
+  const nextState = {
+    ...currentState,
+    dailyGoal: Math.max(1, Math.round(Number(goalInput?.value || 20))),
+    showHints: Boolean(hintsInput?.checked),
+    note: String(noteInput?.value || '').trim(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (statusText) statusText.textContent = 'Saving…';
+  try {
+    const res = await callHost('updateState', { state: nextState });
+    renderState(res?.state || nextState);
+    if (statusText) statusText.textContent = 'Saved to database.';
+  } catch (err) {
+    if (statusText) statusText.textContent = err instanceof Error ? err.message : 'Save failed.';
+  }
+});
+
+resetBtn?.addEventListener('click', async () => {
+  const defaults = {
+    schemaVersion: 1,
+    totalReviews: Number(currentState.totalReviews || 0),
+    dailyGoal: 20,
+    showHints: true,
+    note: '',
+  };
+  if (statusText) statusText.textContent = 'Resetting…';
+  try {
+    const res = await callHost('setState', { state: defaults });
+    renderState(res?.state || defaults);
+    if (statusText) statusText.textContent = 'Reset to defaults.';
+  } catch (err) {
+    if (statusText) statusText.textContent = err instanceof Error ? err.message : 'Reset failed.';
+  }
+});
+`;
+
 export async function seedBuiltInSampleDeck(): Promise<void> {
   await initDatabase();
 
@@ -678,16 +1029,19 @@ export async function seedBuiltInSampleDeck(): Promise<void> {
   await ensureDir(`${root}/models/card-app`, Directory.Data);
   await ensureDir(`${root}/models/flashcard`, Directory.Data);
   await ensureDir(`${root}/media`, Directory.Data);
+  await ensureDir(`${root}/settings`, Directory.Data);
 
   const sampleMetadata: DeckMetadata = {
     id: 'sample-core',
     name: 'Core Concepts',
     description:
-      'Built-in sample deck demonstrating metadata.json, models/, shared ../ assets, and two-sided cards.',
+      'Built-in sample deck demonstrating metadata.json, models/, shared ../ assets, /settings dashboard, and two-sided cards.',
     version: '1.0.0',
     baseState: {
       schemaVersion: 1,
       totalReviews: 0,
+      dailyGoal: 20,
+      showHints: true,
     },
   };
 
@@ -743,6 +1097,24 @@ export async function seedBuiltInSampleDeck(): Promise<void> {
       directory: Directory.Data,
       path: `${root}/media/badge.svg`,
       data: sampleBadgeSvg,
+      encoding: Encoding.UTF8,
+    }),
+    writeFileSafe({
+      directory: Directory.Data,
+      path: `${root}/settings/index.html`,
+      data: BUILTIN_SETTINGS_HTML,
+      encoding: Encoding.UTF8,
+    }),
+    writeFileSafe({
+      directory: Directory.Data,
+      path: `${root}/settings/styles.css`,
+      data: BUILTIN_SETTINGS_CSS,
+      encoding: Encoding.UTF8,
+    }),
+    writeFileSafe({
+      directory: Directory.Data,
+      path: `${root}/settings/app.js`,
+      data: BUILTIN_SETTINGS_JS,
       encoding: Encoding.UTF8,
     }),
   ]);

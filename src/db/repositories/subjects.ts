@@ -31,6 +31,17 @@ export async function listAllSubjectsWithSessions(): Promise<SubjectWithSessions
   });
 }
 
+export async function getSubjectById(subjectId: string): Promise<SubjectWithSessions | null> {
+  await initDatabase();
+  const found = await db.query.subjects.findFirst({
+    where: eq(subjectsTable.id, subjectId),
+    with: {
+      sessions: true,
+    },
+  });
+  return found ?? null;
+}
+
 export async function upsertSubject(row: NewSubjectRow): Promise<void> {
   await initDatabase();
   await db

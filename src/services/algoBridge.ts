@@ -361,15 +361,15 @@ export class AlgorithmBridge {
         return;
       }
 
-      case 'state"':
+      case 'state':
+      case 'state:set':
       case 'state:update':
+      case 'setState':
       case 'updateState': {
         const nextState = isPlainRecord(payload.state) ? payload.state : payload;
-        this.stateSnapshot = { ...nextState };
         try {
-          await updateSubjectStateJson(this.subjectId, this.stateSnapshot);
-          this.onStateUpdated?.(this.subjectId, this.stateSnapshot);
-          this.replyToWorker(requestId, { ok: true });
+          await this.applyStateUpdate(nextState, { persist: true, notifyWorker: false });
+          this.replyToWorker(requestId, { ok: true, state: this.getState() });
         } catch (err) {
           this.replyToWorker(
             requestId,
@@ -380,11 +380,71 @@ export class AlgorithmBridge {
         return;
       }
 
+      case 'state:patch':
+      case 'patchState':
+      case 'mergeState': {
+        const patch = isPlainRecord(payload.patch)
+          ? payload.patch
+          : isPlainRecord(payload.state)
+            ? payload.state
+            : payload;
+        try {
+          await this.applyStateUpdate(
+            { ...this.stateSnapshot, ...patch },
+            { persist: true, notifyWorker: false },
+          );
+          this.replyToWorker(requestId, { ok: true, state: this.getState() });
+        } catch (err) {
+          this.replyToWorker(
+            requestId,
+            null,
+            err instanceof Error ? err.message : 'Failed to patch subject state',
+          );
+        }
+        return;
+      }
+
       default:
         if (requestId) {
           this.replyToWorker(requestId, null, `Unsupported bridge action "${action}"`);
         }
     }
+  }
+
+  getState(): Record<string, unknown> {
+    return { ...this.stateSnapshot };
+  }
+
+  /**
+   * Updates the in-memory state snapshot, optionally persists it to SQLite,
+   * and pushes the refreshed state payload to the running algorithm Web Worker.
+   */
+  async applyStateUpdate(
+    nextState: Record<string, unknown>,
+    options: { persist?: boolean; notifyWorker?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    const cloned = toPlainClone(nextState);
+    this.stateSnapshot = isPlainRecord(cloned) ? { ...cloned } : {};
+
+    if (options.persist !== false) {
+      await updateSubjectStateJson(this.subjectId, this.stateSnapshot);
+    }
+
+    if (options.notifyWorker !== false && this.worker && this.status !== 'disposed') {
+      this.worker.postMessage(
+        toPlainClone({
+          action: 'state',
+          payload: {
+            bridgeId: this.id,
+            subjectId: this.subjectId,
+            state: this.stateSnapshot,
+          },
+        }),
+      );
+    }
+
+    this.onStateUpdated?.(this.subjectId, this.stateSnapshot);
+    return this.getState();
   }
 
   async getQueue(limit?: number): Promise<Card[]> {

@@ -8,12 +8,14 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
+  SlidersHorizontal,
   X,
 } from 'lucide-vue-next';
 import BucketPanel from '@/components/BucketPanel.vue';
 import CardStack from '@/components/CardStack.vue';
 import { useScroller } from '@/composables/useScroller';
 import { useSettings } from '@/composables/useSettings';
+import { hasDeckSettingsApp } from '@/services/iframeLoader';
 import { registerBackInterceptor } from '@/services/navigation';
 import type { SwipeDirection } from '@/types/card';
 
@@ -24,8 +26,26 @@ const cardStackRef = ref<{
   flipTopCard: () => boolean;
 } | null>(null);
 const mobileSheetOpen = ref(false);
+const activeDeckHasSettings = ref(false);
 
 let removeBackInterceptor: (() => void) | null = null;
+let settingsProbeToken = 0;
+
+watch(
+  () => scroller.currentSubject.value?.root,
+  async (root) => {
+    const token = ++settingsProbeToken;
+    if (!root) {
+      activeDeckHasSettings.value = false;
+      return;
+    }
+    const available = await hasDeckSettingsApp(root);
+    if (token === settingsProbeToken) {
+      activeDeckHasSettings.value = available;
+    }
+  },
+  { immediate: true },
+);
 
 watch(
   () => scroller.ready.value,
@@ -192,6 +212,16 @@ onBeforeUnmount(() => {
             <span>Undo</span>
           </button>
 
+
+          <RouterLink
+            v-if="scroller.currentSubject.value && activeDeckHasSettings"
+            :to="{ name: 'deck-settings', params: { subjectId: scroller.currentSubject.value.id } }"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:px-3 whitespace-nowrap shrink-0"
+            aria-label="Open deck dashboard"
+          >
+            <SlidersHorizontal class="h-4 w-4 shrink-0" />
+            <span class="hidden sm:inline">Dashboard</span>
+          </RouterLink>
 
           <RouterLink
             :to="{ name: 'decks' }"

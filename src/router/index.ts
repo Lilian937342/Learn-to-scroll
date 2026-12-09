@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
+import DeckSettingsView from '@/views/DeckSettingsView.vue';
 import DeckView from '@/views/DeckView.vue';
 import DecksView from '@/views/DecksView.vue';
 import SettingsView from '@/views/SettingsView.vue';
@@ -21,6 +22,15 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: 'Decks · Quadsort',
       depth: 1,
+    },
+  },
+  {
+    path: '/decks/:subjectId/settings',
+    name: 'deck-settings',
+    component: DeckSettingsView,
+    meta: {
+      title: 'Deck Dashboard · Quadsort',
+      depth: 2,
     },
   },
   {
