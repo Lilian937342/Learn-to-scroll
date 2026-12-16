@@ -13,7 +13,12 @@
  * Plus a docked real-time Bridge Event Console (Cards, Dashboard, Worker, Errors).
  */
 
-import { SHARED_THEME_PRESETS } from './theme.js';
+import {
+  buildSharedStylesheetCss,
+  DEFAULT_SHARED_THEME_PRESET,
+  SHARED_STYLE_ELEMENT_ID,
+  SHARED_THEME_PRESETS,
+} from './theme.js';
 
 function safeJsonForHtml(value: unknown): string {
   return JSON.stringify(value)
@@ -26,6 +31,11 @@ function safeJsonForHtml(value: unknown): string {
 
 export function renderWorkbenchHtml(): string {
   const presetsJson = safeJsonForHtml(SHARED_THEME_PRESETS);
+  const initialSharedCss = buildSharedStylesheetCss({
+    presetId: DEFAULT_SHARED_THEME_PRESET.id,
+    tokens: DEFAULT_SHARED_THEME_PRESET.tokens,
+    customCss: '',
+  }).replace(/<\/style>/gi, '<\\/style>');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -36,26 +46,27 @@ export function renderWorkbenchHtml(): string {
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style id="${SHARED_STYLE_ELEMENT_ID}">${initialSharedCss}</style>
   <style>
     :root {
-      --wb-bg: #F6F7F9;
-      --wb-surface: #FFFFFF;
-      --wb-surface-subtle: #F1F3F5;
-      --wb-border: #E2E6EC;
-      --wb-border-strong: #CBD3DF;
-      --wb-text: #0F172A;
-      --wb-text-muted: #526074;
-      --wb-accent: #141413;
-      --wb-accent-text: #FFFFFF;
-      --wb-blue: #1D4ED8;
-      --wb-green: #047857;
-      --wb-amber: #B45309;
-      --wb-red: #B42318;
-      --wb-font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-      --wb-font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-      --wb-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-      --wb-radius: 10px;
-      --wb-radius-sm: 6px;
+      --wb-bg: var(--qs-bg, #F7F7F5);
+      --wb-surface: var(--qs-surface, #FFFFFF);
+      --wb-surface-subtle: var(--qs-surface-muted, #F1F1ED);
+      --wb-border: var(--qs-border, #E5E5E0);
+      --wb-border-strong: color-mix(in srgb, var(--qs-border, #E5E5E0) 68%, var(--qs-text, #141413));
+      --wb-text: var(--qs-text, #141413);
+      --wb-text-muted: var(--qs-text-muted, #63635E);
+      --wb-accent: var(--qs-accent, #141413);
+      --wb-accent-text: var(--qs-accent-text, #FFFFFF);
+      --wb-blue: var(--qs-info, #1D4ED8);
+      --wb-green: var(--qs-success, #047857);
+      --wb-amber: var(--qs-warning, #B45309);
+      --wb-red: var(--qs-danger, #B42318);
+      --wb-font-display: var(--qs-font-display, "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif);
+      --wb-font-sans: var(--qs-font-sans, "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif);
+      --wb-font-mono: var(--qs-font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+      --wb-radius: min(var(--qs-radius, 16px), 18px);
+      --wb-radius-sm: min(var(--qs-radius-sm, 10px), 10px);
     }
 
     *, *::before, *::after { box-sizing: border-box; }
@@ -70,6 +81,15 @@ export function renderWorkbenchHtml(): string {
       font-size: 14px;
       line-height: 1.45;
       -webkit-font-smoothing: antialiased;
+    }
+
+    body.is-resizing-card {
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body.is-resizing-card .wb-card-iframe {
+      pointer-events: none;
     }
 
     button, input, select, textarea {
@@ -135,7 +155,7 @@ export function renderWorkbenchHtml(): string {
       padding: 3px;
       background: var(--wb-surface-subtle);
       border: 1px solid var(--wb-border);
-      border-radius: 8px;
+      border-radius: var(--wb-radius-sm);
       flex-shrink: 0;
     }
 
@@ -145,7 +165,7 @@ export function renderWorkbenchHtml(): string {
       background: transparent;
       color: var(--wb-text-muted);
       padding: 6px 14px;
-      border-radius: 6px;
+      border-radius: max(2px, calc(var(--wb-radius-sm) - 2px));
       font-size: 13px;
       font-weight: 500;
       cursor: pointer;
@@ -160,7 +180,7 @@ export function renderWorkbenchHtml(): string {
       background: var(--wb-surface);
       color: var(--wb-text);
       font-weight: 600;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+      box-shadow: 0 1px 2px color-mix(in srgb, var(--wb-text) 10%, transparent);
     }
 
     .wb-tab-count {
@@ -216,20 +236,21 @@ export function renderWorkbenchHtml(): string {
     }
 
     .wb-btn-primary:hover:not(:disabled) {
-      background: #272724;
-      border-color: #272724;
+      background: var(--wb-accent);
+      border-color: var(--wb-accent);
+      opacity: 0.88;
     }
 
     .wb-btn-active {
-      background: #EEF2FF;
-      border-color: #C7D2FE;
+      background: color-mix(in srgb, var(--wb-blue) 12%, var(--wb-surface));
+      border-color: color-mix(in srgb, var(--wb-blue) 45%, var(--wb-border));
       color: var(--wb-blue);
     }
 
     .wb-btn-muted-warn {
-      background: #FEF3C7;
-      border-color: #FCD34D;
-      color: #92400E;
+      background: color-mix(in srgb, var(--wb-amber) 14%, var(--wb-surface));
+      border-color: color-mix(in srgb, var(--wb-amber) 45%, var(--wb-border));
+      color: var(--wb-amber);
     }
 
     .wb-select, .wb-input {
@@ -247,7 +268,7 @@ export function renderWorkbenchHtml(): string {
       padding: 10px 12px;
       border-radius: var(--wb-radius-sm);
       border: 1px solid var(--wb-border);
-      background: var(--wb-surface);
+      background: var(--wb-bg);
       color: var(--wb-text);
       font-family: var(--wb-font-mono);
       font-size: 12px;
@@ -260,7 +281,7 @@ export function renderWorkbenchHtml(): string {
       padding: 2px;
       background: var(--wb-surface-subtle);
       border: 1px solid var(--wb-border);
-      border-radius: 7px;
+      border-radius: var(--wb-radius-sm);
       gap: 2px;
     }
 
@@ -270,7 +291,7 @@ export function renderWorkbenchHtml(): string {
       background: transparent;
       color: var(--wb-text-muted);
       padding: 4px 10px;
-      border-radius: 5px;
+      border-radius: max(2px, calc(var(--wb-radius-sm) - 2px));
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
@@ -286,7 +307,7 @@ export function renderWorkbenchHtml(): string {
       background: var(--wb-surface);
       color: var(--wb-text);
       font-weight: 600;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+      box-shadow: 0 1px 2px color-mix(in srgb, var(--wb-text) 10%, transparent);
     }
 
     /* Main Split Body */
@@ -358,10 +379,30 @@ export function renderWorkbenchHtml(): string {
       white-space: nowrap;
     }
 
+    .wb-size-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .wb-size-input {
+      width: 58px;
+      height: 30px;
+      padding: 0 6px;
+      border-radius: var(--wb-radius-sm);
+      border: 1px solid var(--wb-border);
+      background: var(--wb-bg);
+      color: var(--wb-text);
+      font-family: var(--wb-font-mono);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+    }
+
     .wb-error-banner {
       padding: 8px 18px;
-      background: #FEF2F2;
-      border-bottom: 1px solid #FECACA;
+      background: color-mix(in srgb, var(--wb-red) 12%, var(--wb-surface));
+      border-bottom: 1px solid color-mix(in srgb, var(--wb-red) 36%, var(--wb-border));
       color: var(--wb-red);
       font-family: var(--wb-font-mono);
       font-size: 12px;
@@ -383,34 +424,164 @@ export function renderWorkbenchHtml(): string {
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
-      padding: 22px;
-      gap: 16px;
+      justify-content: flex-start;
+      padding: 28px 34px 28px;
+      gap: 20px;
       position: relative;
-      background:
-        radial-gradient(circle at 1px 1px, rgba(15, 23, 42, 0.07) 1px, transparent 0);
+      background-color: var(--wb-bg);
+      background-image:
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--wb-text) 11%, transparent) 1px, transparent 0);
       background-size: 20px 20px;
     }
 
     .wb-stage-notice {
-      position: absolute;
-      top: 14px;
+      position: fixed;
+      top: 66px;
       left: 50%;
       transform: translateX(-50%);
       padding: 6px 14px;
-      border-radius: 6px;
-      background: var(--wb-text);
-      color: #FFFFFF;
+      border-radius: var(--wb-radius-sm);
+      background: var(--wb-accent);
+      color: var(--wb-accent-text);
+      border: 1px solid var(--wb-border);
       font-size: 12px;
       font-family: var(--wb-font-mono);
+      font-variant-numeric: tabular-nums;
       pointer-events: none;
       opacity: 0;
       transition: opacity 160ms ease, transform 160ms ease;
-      z-index: 20;
+      z-index: 40;
       white-space: nowrap;
+      box-shadow: 0 6px 18px color-mix(in srgb, var(--wb-text) 16%, transparent);
     }
 
     .wb-stage-notice[data-visible="true"] { opacity: 1; }
+
+    /* Resizable Card Wrapper & Handles */
+    .wb-resizable-card {
+      position: relative;
+      display: inline-flex;
+      align-items: stretch;
+      justify-content: stretch;
+    }
+
+    .wb-resize-handle {
+      position: absolute;
+      z-index: 16;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+      user-select: none;
+      opacity: 0.65;
+      transition: opacity 140ms ease;
+    }
+
+    .wb-resizable-card:hover .wb-resize-handle,
+    .wb-resizable-card.is-resizing .wb-resize-handle,
+    .wb-resize-handle:hover {
+      opacity: 1;
+    }
+
+    .wb-resize-handle::after {
+      content: "";
+      display: block;
+      border-radius: 3px;
+      background: var(--wb-border-strong);
+      transition: background-color 140ms ease, transform 140ms ease;
+    }
+
+    .wb-resize-handle:hover::after,
+    .wb-resizable-card.is-resizing .wb-resize-handle[data-active-handle="true"]::after {
+      background: var(--wb-accent);
+    }
+
+    .wb-resize-e {
+      top: 14px;
+      bottom: 14px;
+      right: -18px;
+      width: 16px;
+      cursor: ew-resize;
+    }
+
+    .wb-resize-e::after {
+      width: 4px;
+      height: 44px;
+    }
+
+    .wb-resize-w {
+      top: 14px;
+      bottom: 14px;
+      left: -18px;
+      width: 16px;
+      cursor: ew-resize;
+    }
+
+    .wb-resize-w::after {
+      width: 4px;
+      height: 44px;
+    }
+
+    .wb-resize-s {
+      left: 14px;
+      right: 14px;
+      bottom: -18px;
+      height: 16px;
+      cursor: ns-resize;
+    }
+
+    .wb-resize-s::after {
+      width: 48px;
+      height: 4px;
+    }
+
+    .wb-resize-se {
+      right: -18px;
+      bottom: -18px;
+      width: 18px;
+      height: 18px;
+      cursor: nwse-resize;
+    }
+
+    .wb-resize-se::after {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      background: transparent;
+      border-right: 2.5px solid var(--wb-border-strong);
+      border-bottom: 2.5px solid var(--wb-border-strong);
+    }
+
+    .wb-resize-se:hover::after,
+    .wb-resizable-card.is-resizing .wb-resize-se[data-active-handle="true"]::after {
+      background: transparent;
+      border-right-color: var(--wb-accent);
+      border-bottom-color: var(--wb-accent);
+    }
+
+    .wb-resize-readout {
+      position: absolute;
+      top: -24px;
+      right: 0;
+      font-family: var(--wb-font-mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--wb-text-muted);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 140ms ease;
+      white-space: nowrap;
+    }
+
+    .wb-resizable-card:hover .wb-resize-readout,
+    .wb-resizable-card.is-resizing .wb-resize-readout {
+      opacity: 1;
+    }
+
+    .wb-resizable-card.is-resizing .wb-resize-readout {
+      color: var(--wb-text);
+      font-weight: 600;
+    }
 
     .wb-card-perspective {
       perspective: 1400px;
@@ -437,7 +608,7 @@ export function renderWorkbenchHtml(): string {
       display: flex;
       align-items: center;
       justify-content: center;
-      border-radius: var(--card-radius, 16px);
+      border-radius: var(--qs-radius, 16px);
       opacity: 0;
       transition: opacity 120ms ease;
       font-family: var(--wb-font-display);
@@ -463,11 +634,11 @@ export function renderWorkbenchHtml(): string {
       inset: 0;
       backface-visibility: hidden;
       -webkit-backface-visibility: hidden;
-      border-radius: var(--card-radius, 16px);
+      border-radius: var(--qs-radius, 16px);
       overflow: hidden;
       background: var(--wb-surface);
       border: 1px solid var(--wb-border-strong);
-      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+      box-shadow: 0 12px 32px color-mix(in srgb, var(--wb-text) 10%, transparent), 0 2px 6px color-mix(in srgb, var(--wb-text) 5%, transparent);
       display: flex;
       flex-direction: column;
     }
@@ -480,8 +651,8 @@ export function renderWorkbenchHtml(): string {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(15, 23, 42, 0.025);
-      border-bottom: 1px solid rgba(15, 23, 42, 0.05);
+      background: color-mix(in srgb, var(--wb-text) 4%, transparent);
+      border-bottom: 1px solid color-mix(in srgb, var(--wb-border) 75%, transparent);
       cursor: grab;
       touch-action: none;
     }
@@ -491,7 +662,7 @@ export function renderWorkbenchHtml(): string {
       width: 34px;
       height: 3px;
       border-radius: 2px;
-      background: rgba(15, 23, 42, 0.18);
+      background: color-mix(in srgb, var(--wb-text) 24%, transparent);
     }
 
     .wb-card-iframe {
@@ -509,7 +680,7 @@ export function renderWorkbenchHtml(): string {
       display: flex;
       align-items: flex-start;
       justify-content: center;
-      gap: 24px;
+      gap: 36px;
       flex-wrap: wrap;
     }
 
@@ -526,14 +697,15 @@ export function renderWorkbenchHtml(): string {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
     }
 
     .wb-face-frame-static {
-      border-radius: var(--card-radius, 16px);
+      border-radius: var(--qs-radius, 16px);
       overflow: hidden;
       background: var(--wb-surface);
       border: 1px solid var(--wb-border-strong);
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+      box-shadow: 0 8px 24px color-mix(in srgb, var(--wb-text) 9%, transparent);
       display: flex;
       flex-direction: column;
     }
@@ -543,6 +715,7 @@ export function renderWorkbenchHtml(): string {
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      margin-top: 6px;
     }
 
     .wb-rate-btn {
@@ -746,7 +919,7 @@ export function renderWorkbenchHtml(): string {
       width: 14px;
       height: 14px;
       border-radius: 3px;
-      border: 1px solid rgba(15, 23, 42, 0.14);
+      border: 1px solid color-mix(in srgb, var(--wb-text) 18%, transparent);
     }
 
     .wb-preset-label { font-size: 12.5px; font-weight: 600; }
@@ -799,7 +972,8 @@ export function renderWorkbenchHtml(): string {
       font-family: var(--wb-font-mono);
       font-size: 11.5px;
       font-variant-numeric: tabular-nums;
-      background: var(--wb-surface);
+      background: var(--wb-bg);
+      color: var(--wb-text);
     }
 
     .wb-row-between {
@@ -1025,6 +1199,12 @@ export function renderWorkbenchHtml(): string {
               <span id="modelModeText" class="wb-meta-line"></span>
             </div>
             <div class="wb-subbar-group">
+              <div class="wb-size-group" title="Card dimensions in px (or drag the card edges to resize)">
+                <input id="stageWidthInput" class="wb-size-input" type="number" min="220" max="1100" step="10" value="390" aria-label="Card width (px)" />
+                <span class="wb-meta-line">×</span>
+                <input id="stageHeightInput" class="wb-size-input" type="number" min="220" max="1100" step="10" value="620" aria-label="Card height (px)" />
+                <button id="swapCardDimsBtn" class="wb-btn" type="button" style="height:30px;padding:0 8px;font-size:12px;" title="Swap width and height (Portrait / Landscape)">Swap</button>
+              </div>
               <div id="viewModeSwitch" class="wb-segmented" style="display:none">
                 <button type="button" data-view-mode="interactive" data-active="true">3D Card</button>
                 <button type="button" data-view-mode="split" data-active="false">Front + Back</button>
@@ -1119,7 +1299,7 @@ export function renderWorkbenchHtml(): string {
                 <div class="wb-section-head">
                   <div>
                     <h2 class="wb-section-title">Shared Stylesheet</h2>
-                    <p class="wb-section-sub">Injected as #quadsort-shared-theme and synced live to all iframes.</p>
+                    <p class="wb-section-sub">Applied live to this workbench and synced as #quadsort-shared-theme to all iframes.</p>
                   </div>
                   <button id="resetThemeBtn" class="wb-btn" type="button">Reset Theme</button>
                 </div>
@@ -1227,11 +1407,11 @@ export function renderWorkbenchHtml(): string {
                 <div id="customViewportRow" class="wb-inline-fields" style="display:none">
                   <div>
                     <div class="wb-field-label"><span>Card Width (px)</span></div>
-                    <input id="cardWidthInput" class="wb-input" type="number" min="260" max="900" value="390" style="width:100%" />
+                    <input id="cardWidthInput" class="wb-input" type="number" min="220" max="1100" value="390" style="width:100%" />
                   </div>
                   <div>
                     <div class="wb-field-label"><span>Card Height (px)</span></div>
-                    <input id="cardHeightInput" class="wb-input" type="number" min="280" max="1000" value="620" style="width:100%" />
+                    <input id="cardHeightInput" class="wb-input" type="number" min="220" max="1100" value="620" style="width:100%" />
                   </div>
                 </div>
 
@@ -1355,10 +1535,10 @@ export function renderWorkbenchHtml(): string {
       const DIRECTION_TO_RATING = { left: 1, down: 2, right: 3, up: 4 };
       const RATING_TO_DIRECTION = { 1: 'left', 2: 'down', 3: 'right', 4: 'up' };
       const RATING_LABELS = {
-        1: { label: 'AGAIN', color: 'rgba(180, 35, 24, 0.14)', text: '#B42318' },
-        2: { label: 'HARD', color: 'rgba(180, 83, 9, 0.14)', text: '#B45309' },
-        3: { label: 'GOOD', color: 'rgba(4, 120, 87, 0.14)', text: '#047857' },
-        4: { label: 'EASY', color: 'rgba(29, 78, 216, 0.14)', text: '#1D4ED8' }
+        1: { label: 'AGAIN', color: 'color-mix(in srgb, var(--qs-danger, #B42318) 18%, transparent)', text: 'var(--qs-danger, #B42318)' },
+        2: { label: 'HARD', color: 'color-mix(in srgb, var(--qs-warning, #B45309) 18%, transparent)', text: 'var(--qs-warning, #B45309)' },
+        3: { label: 'GOOD', color: 'color-mix(in srgb, var(--qs-success, #047857) 18%, transparent)', text: 'var(--qs-success, #047857)' },
+        4: { label: 'EASY', color: 'color-mix(in srgb, var(--qs-info, #1D4ED8) 18%, transparent)', text: 'var(--qs-info, #1D4ED8)' }
       };
 
       // Application state
@@ -1410,6 +1590,7 @@ export function renderWorkbenchHtml(): string {
       let consoleFilterQuery = '';
       let noticeTimer = null;
       let dragSession = null;
+      let resizeSession = null;
 
       // DOM refs
       const deckMetaText = document.getElementById('deckMetaText');
@@ -1419,6 +1600,9 @@ export function renderWorkbenchHtml(): string {
       const cardSourceSwitch = document.getElementById('cardSourceSwitch');
       const modelSelect = document.getElementById('modelSelect');
       const modelModeText = document.getElementById('modelModeText');
+      const stageWidthInput = document.getElementById('stageWidthInput');
+      const stageHeightInput = document.getElementById('stageHeightInput');
+      const swapCardDimsBtn = document.getElementById('swapCardDimsBtn');
       const viewModeSwitch = document.getElementById('viewModeSwitch');
       const flipCardBtn = document.getElementById('flipCardBtn');
       const pushCardStateBtn = document.getElementById('pushCardStateBtn');
@@ -2104,8 +2288,20 @@ export function renderWorkbenchHtml(): string {
         postToFrame(side, { action: 'state', payload: buildCardStatePayload(side) });
       }
 
+      function applySharedThemeToWorkbench(css) {
+        let styleEl = document.getElementById('${SHARED_STYLE_ELEMENT_ID}');
+        if (!styleEl) {
+          styleEl = document.createElement('style');
+          styleEl.id = '${SHARED_STYLE_ELEMENT_ID}';
+          document.head.insertBefore(styleEl, document.head.firstChild);
+        }
+        styleEl.textContent = css;
+      }
+
       function pushStylesheetToServerAndFrames() {
         const payload = getStylesheetPayload();
+        applySharedThemeToWorkbench(payload.css);
+
         fetch('/__quadsort_dev__/theme', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2117,8 +2313,6 @@ export function renderWorkbenchHtml(): string {
             postToFrame(key, { action: 'stylesheet', payload: payload });
           }
         });
-
-        document.documentElement.style.setProperty('--card-radius', hostConfig.theme.tokens.radius || '16px');
       }
 
       function toggleMuteState() {
@@ -2405,12 +2599,154 @@ export function renderWorkbenchHtml(): string {
         }
       }
 
+      // Card Viewport Resizing (smooth, zero iframe reload)
+      function clampCardWidth(w) {
+        return Math.max(220, Math.min(1100, Math.round(Number(w) || 390)));
+      }
+
+      function clampCardHeight(h) {
+        return Math.max(220, Math.min(1100, Math.round(Number(h) || 620)));
+      }
+
+      function syncCardSizeControls() {
+        const w = clampCardWidth(hostConfig.cardWidth);
+        const h = clampCardHeight(hostConfig.cardHeight);
+        hostConfig.cardWidth = w;
+        hostConfig.cardHeight = h;
+
+        if (stageWidthInput) stageWidthInput.value = String(w);
+        if (stageHeightInput) stageHeightInput.value = String(h);
+        if (cardWidthInput) cardWidthInput.value = String(w);
+        if (cardHeightInput) cardHeightInput.value = String(h);
+
+        const dimKey = w + 'x' + h;
+        const hasPreset = Array.from(viewportPresetSelect.options).some((opt) => opt.value === dimKey);
+        viewportPresetSelect.value = hasPreset ? dimKey : 'custom';
+        customViewportRow.style.display = hasPreset ? 'none' : 'grid';
+      }
+
+      function applyCardDimensionsToStage(w, h, shouldPersist) {
+        const nextW = clampCardWidth(w);
+        const nextH = clampCardHeight(h);
+        hostConfig.cardWidth = nextW;
+        hostConfig.cardHeight = nextH;
+
+        document.querySelectorAll('[data-card-viewport="true"]').forEach((el) => {
+          el.style.width = nextW + 'px';
+          el.style.height = nextH + 'px';
+        });
+        document.querySelectorAll('.wb-resize-readout').forEach((el) => {
+          el.textContent = nextW + ' × ' + nextH + ' px';
+        });
+
+        syncCardSizeControls();
+        if (shouldPersist) persistConfig();
+      }
+
+      function beginCardResize(ev, edge, containerEl, symmetricHorizontal) {
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+
+        const handleEl = ev.currentTarget;
+        if (handleEl && handleEl.setAttribute) {
+          handleEl.setAttribute('data-active-handle', 'true');
+        }
+        containerEl.classList.add('is-resizing');
+        document.body.classList.add('is-resizing-card');
+        document.body.style.cursor =
+          edge === 'se' ? 'nwse-resize' : (edge === 's' ? 'ns-resize' : 'ew-resize');
+
+        resizeSession = {
+          edge: edge,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          startW: hostConfig.cardWidth,
+          startH: hostConfig.cardHeight,
+          symmetricHorizontal: Boolean(symmetricHorizontal),
+          containerEl: containerEl,
+          handleEl: handleEl
+        };
+      }
+
+      function finishCardResize() {
+        if (!resizeSession) return;
+        const session = resizeSession;
+        resizeSession = null;
+
+        if (session.containerEl) session.containerEl.classList.remove('is-resizing');
+        if (session.handleEl && session.handleEl.removeAttribute) {
+          session.handleEl.removeAttribute('data-active-handle');
+        }
+        document.body.classList.remove('is-resizing-card');
+        document.body.style.cursor = '';
+        persistConfig();
+      }
+
+      function wrapWithResizeHandles(viewportEl, symmetricHorizontal) {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'wb-resizable-card';
+        wrapper.appendChild(viewportEl);
+
+        const readout = document.createElement('div');
+        readout.className = 'wb-resize-readout';
+        readout.textContent = hostConfig.cardWidth + ' × ' + hostConfig.cardHeight + ' px';
+        wrapper.appendChild(readout);
+
+        const handles = [
+          { edge: 'e', cls: 'wb-resize-handle wb-resize-e', title: 'Drag to resize width (double-click to reset)' },
+          { edge: 'w', cls: 'wb-resize-handle wb-resize-w', title: 'Drag to resize width (double-click to reset)' },
+          { edge: 's', cls: 'wb-resize-handle wb-resize-s', title: 'Drag to resize height (double-click to reset)' },
+          { edge: 'se', cls: 'wb-resize-handle wb-resize-se', title: 'Drag to resize width & height (double-click to reset)' }
+        ];
+
+        handles.forEach((h) => {
+          const el = document.createElement('div');
+          el.className = h.cls;
+          el.title = h.title;
+          el.addEventListener('pointerdown', (ev) => beginCardResize(ev, h.edge, wrapper, symmetricHorizontal));
+          el.addEventListener('dblclick', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            applyCardDimensionsToStage(390, 620, true);
+            showStageNotice('Reset card size to 390 × 620');
+          });
+          wrapper.appendChild(el);
+        });
+
+        return wrapper;
+      }
+
       window.addEventListener('pointermove', (ev) => {
+        if (resizeSession) {
+          const dx = ev.clientX - resizeSession.startX;
+          const dy = ev.clientY - resizeSession.startY;
+          const xMult = resizeSession.symmetricHorizontal ? 2 : 1;
+          let nextW = resizeSession.startW;
+          let nextH = resizeSession.startH;
+
+          if (resizeSession.edge === 'e' || resizeSession.edge === 'se') {
+            nextW = resizeSession.startW + dx * xMult;
+          } else if (resizeSession.edge === 'w') {
+            nextW = resizeSession.startW - dx * xMult;
+          }
+          if (resizeSession.edge === 's' || resizeSession.edge === 'se') {
+            nextH = resizeSession.startH + dy;
+          }
+          applyCardDimensionsToStage(nextW, nextH, false);
+          return;
+        }
         if (!dragSession) return;
         updateCardDragVisual(ev.clientX - dragSession.startX, ev.clientY - dragSession.startY);
       });
-      window.addEventListener('pointerup', () => finishCardDrag(false));
-      window.addEventListener('pointercancel', () => finishCardDrag(true));
+      window.addEventListener('pointerup', () => {
+        if (resizeSession) finishCardResize();
+        finishCardDrag(false);
+      });
+      window.addEventListener('pointercancel', () => {
+        if (resizeSession) finishCardResize();
+        finishCardDrag(true);
+      });
 
       function pushInitialContextToFrame(frameKey) {
         if (frameKey === 'settings') {
@@ -2656,20 +2992,22 @@ export function renderWorkbenchHtml(): string {
           frontCol.innerHTML = '<div class="wb-face-caption"><span>Front Face</span><span class="wb-meta-line">' + escapeHtml(model.frontSource) + '</span></div>';
           const frontFrameWrap = document.createElement('div');
           frontFrameWrap.className = 'wb-face-frame-static';
+          frontFrameWrap.setAttribute('data-card-viewport', 'true');
           frontFrameWrap.style.width = w + 'px';
           frontFrameWrap.style.height = h + 'px';
           frontFrameWrap.appendChild(createSandboxedIframe(model.frontUrl, 'wb-card-iframe', 'front'));
-          frontCol.appendChild(frontFrameWrap);
+          frontCol.appendChild(wrapWithResizeHandles(frontFrameWrap, false));
 
           const backCol = document.createElement('div');
           backCol.className = 'wb-face-column';
           backCol.innerHTML = '<div class="wb-face-caption"><span>Back Face</span><span class="wb-meta-line">' + escapeHtml(model.backSource || '') + '</span></div>';
           const backFrameWrap = document.createElement('div');
           backFrameWrap.className = 'wb-face-frame-static';
+          backFrameWrap.setAttribute('data-card-viewport', 'true');
           backFrameWrap.style.width = w + 'px';
           backFrameWrap.style.height = h + 'px';
           backFrameWrap.appendChild(createSandboxedIframe(model.backUrl, 'wb-card-iframe', 'back'));
-          backCol.appendChild(backFrameWrap);
+          backCol.appendChild(wrapWithResizeHandles(backFrameWrap, false));
 
           row.appendChild(frontCol);
           row.appendChild(backCol);
@@ -2679,6 +3017,7 @@ export function renderWorkbenchHtml(): string {
 
         const perspective = document.createElement('div');
         perspective.className = 'wb-card-perspective';
+        perspective.setAttribute('data-card-viewport', 'true');
         perspective.style.width = w + 'px';
         perspective.style.height = h + 'px';
 
@@ -2722,7 +3061,7 @@ export function renderWorkbenchHtml(): string {
 
         dragLayer.appendChild(flipper);
         perspective.appendChild(dragLayer);
-        cardStageContent.appendChild(perspective);
+        cardStageContent.appendChild(wrapWithResizeHandles(perspective, true));
       }
 
       function renderDashboardView() {
@@ -2874,13 +3213,7 @@ export function renderWorkbenchHtml(): string {
         queueLimitText.textContent = String(hostConfig.queueLimit || 5);
         latencyInput.value = String(hostConfig.rpcLatencyMs || 0);
         latencyValueText.textContent = (hostConfig.rpcLatencyMs || 0) + 'ms';
-        cardWidthInput.value = String(hostConfig.cardWidth);
-        cardHeightInput.value = String(hostConfig.cardHeight);
-
-        const dimKey = hostConfig.cardWidth + 'x' + hostConfig.cardHeight;
-        const hasPreset = Array.from(viewportPresetSelect.options).some((opt) => opt.value === dimKey);
-        viewportPresetSelect.value = hasPreset ? dimKey : 'custom';
-        customViewportRow.style.display = hasPreset ? 'none' : 'grid';
+        syncCardSizeControls();
       }
 
       function switchTab(nextTab) {
@@ -3223,25 +3556,26 @@ export function renderWorkbenchHtml(): string {
         customViewportRow.style.display = 'none';
         const parts = val.split('x').map(Number);
         if (parts.length === 2 && parts[0] && parts[1]) {
-          hostConfig.cardWidth = parts[0];
-          hostConfig.cardHeight = parts[1];
-          cardWidthInput.value = String(parts[0]);
-          cardHeightInput.value = String(parts[1]);
-          persistConfig();
-          renderCardStage();
+          applyCardDimensionsToStage(parts[0], parts[1], true);
         }
       });
 
       const applyCustomDims = () => {
-        const w = Math.max(260, Math.min(900, Number(cardWidthInput.value) || 390));
-        const h = Math.max(280, Math.min(1000, Number(cardHeightInput.value) || 620));
-        hostConfig.cardWidth = w;
-        hostConfig.cardHeight = h;
-        persistConfig();
-        renderCardStage();
+        applyCardDimensionsToStage(cardWidthInput.value, cardHeightInput.value, true);
       };
       cardWidthInput.addEventListener('change', applyCustomDims);
       cardHeightInput.addEventListener('change', applyCustomDims);
+
+      const applyStageDims = () => {
+        applyCardDimensionsToStage(stageWidthInput.value, stageHeightInput.value, true);
+      };
+      stageWidthInput.addEventListener('change', applyStageDims);
+      stageHeightInput.addEventListener('change', applyStageDims);
+
+      swapCardDimsBtn.addEventListener('click', () => {
+        applyCardDimensionsToStage(hostConfig.cardHeight, hostConfig.cardWidth, true);
+        showStageNotice('Swapped card size to ' + hostConfig.cardWidth + ' × ' + hostConfig.cardHeight);
+      });
 
       applyDeckStateBtn.addEventListener('click', () => {
         try {
