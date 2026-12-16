@@ -232,7 +232,7 @@ const flipperStyle = computed(() => ({
             :src="frontUrl"
             :title="`${card.title} front`"
             :sandbox="frontSandbox"
-            class="h-max w-max border-0 bg-white overflow-hidden"
+            class="h-full w-full border-0 bg-white overflow-hidden"
             :class="
               isTop && !isDragging && !isFlipped
                 ? 'pointer-events-auto'
@@ -274,7 +274,7 @@ const flipperStyle = computed(() => ({
             :src="backUrl"
             :title="`${card.title} back`"
             :sandbox="backSandbox"
-            class="h-max w-max border-0 bg-white overflow-hidden"
+            class="h-full w-full border-0 bg-white overflow-hidden"
             :class="
               isTop && !isDragging && isFlipped
                 ? 'pointer-events-auto'
@@ -332,7 +332,7 @@ const flipperStyle = computed(() => ({
           :src="frontUrl"
           :title="`${card.title} card`"
           :sandbox="frontSandbox"
-          class="h-max w-max border-0 bg-white overflow-hidden"
+          class="h-full w-full border-0 bg-white overflow-hidden"
           :class="isTop && !isDragging ? 'pointer-events-auto' : 'pointer-events-none'"
           @load="handleFrontIframeLoad"
         />
