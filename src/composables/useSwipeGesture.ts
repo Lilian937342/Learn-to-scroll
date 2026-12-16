@@ -9,6 +9,13 @@ interface UseSwipeGestureOptions {
   onTap?: () => void;
 }
 
+export interface ExternalDragStartOptions {
+  clientX: number;
+  clientY: number;
+  pointerId?: number | null;
+  onFinish?: () => void;
+}
+
 export function useSwipeGesture(options: UseSwipeGestureOptions) {
   const getThresholdPx = () =>
     typeof options.thresholdPx === 'function'
@@ -28,6 +35,10 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
   let startY = 0;
   let startTime = 0;
   let exitTimer: number | null = null;
+
+  let isExternalDrag = false;
+  let externalReceivedHostMove = false;
+  let externalFinishCallback: (() => void) | null = null;
 
   const activeDirection = computed<SwipeDirection | null>(() => {
     if (committedDirection.value) {
@@ -73,6 +84,20 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     }
   }
 
+  function detachExternalWindowListeners() {
+    if (typeof window === 'undefined') return;
+    window.removeEventListener('pointermove', onWindowPointerMove);
+    window.removeEventListener('pointerup', onWindowPointerUp);
+    window.removeEventListener('pointercancel', onWindowPointerCancel);
+    window.removeEventListener('blur', onWindowBlur);
+  }
+
+  function invokeExternalFinishCallback() {
+    const cb = externalFinishCallback;
+    externalFinishCallback = null;
+    cb?.();
+  }
+
   function resetPosition() {
     offsetX.value = 0;
     offsetY.value = 0;
@@ -80,13 +105,21 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     isFlyingOut.value = false;
     committedDirection.value = null;
     pointerId = null;
+    isExternalDrag = false;
+    externalReceivedHostMove = false;
   }
 
   function flyOut(direction: SwipeDirection) {
     if (isFlyingOut.value) return;
 
     clearExitTimer();
+    detachExternalWindowListeners();
+    invokeExternalFinishCallback();
+
     isDragging.value = false;
+    isExternalDrag = false;
+    externalReceivedHostMove = false;
+    pointerId = null;
     isFlyingOut.value = true;
     committedDirection.value = direction;
 
@@ -113,9 +146,132 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     }, exitDurationMs);
   }
 
+  function commitOrSnapBack(cancelled: boolean, tapTarget?: HTMLElement | null) {
+    if (cancelled) {
+      offsetX.value = 0;
+      offsetY.value = 0;
+      return;
+    }
+
+    const dx = offsetX.value;
+    const dy = offsetY.value;
+    const elapsed = Math.max(16, performance.now() - startTime);
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    const dominantDistance = Math.max(absX, absY);
+    const velocity = dominantDistance / elapsed;
+
+    if (
+      dominantDistance >= getThresholdPx() ||
+      (dominantDistance >= 36 && velocity >= velocityThreshold)
+    ) {
+      const direction: SwipeDirection =
+        absX >= absY ? (dx > 0 ? 'right' : 'left') : dy < 0 ? 'up' : 'down';
+      flyOut(direction);
+    } else {
+      offsetX.value = 0;
+      offsetY.value = 0;
+
+      if (tapTarget && dominantDistance < 10 && elapsed < 380 && options.onTap) {
+        if (!tapTarget.closest?.('button, a, input, textarea, select, [data-no-flip]')) {
+          options.onTap();
+        }
+      }
+    }
+  }
+
+  function finishExternalDrag(cancelled: boolean) {
+    if (!isDragging.value || !isExternalDrag) return;
+    detachExternalWindowListeners();
+    isDragging.value = false;
+    isExternalDrag = false;
+    externalReceivedHostMove = false;
+    pointerId = null;
+    invokeExternalFinishCallback();
+    commitOrSnapBack(cancelled);
+  }
+
+  function onWindowPointerMove(event: PointerEvent) {
+    if (!isDragging.value || !isExternalDrag) return;
+    if (pointerId !== null && event.pointerId !== pointerId) return;
+    externalReceivedHostMove = true;
+    offsetX.value = event.clientX - startX;
+    offsetY.value = event.clientY - startY;
+  }
+
+  function onWindowPointerUp(event: PointerEvent) {
+    if (!isDragging.value || !isExternalDrag) return;
+    if (pointerId !== null && event.pointerId !== pointerId) return;
+    finishExternalDrag(false);
+  }
+
+  function onWindowPointerCancel(event: PointerEvent) {
+    if (!isDragging.value || !isExternalDrag) return;
+    if (pointerId !== null && event.pointerId !== pointerId) return;
+    finishExternalDrag(true);
+  }
+
+  function onWindowBlur() {
+    if (!isDragging.value || !isExternalDrag) return;
+    finishExternalDrag(true);
+  }
+
+  function startExternalDrag(startOpts: ExternalDragStartOptions): boolean {
+    if (isFlyingOut.value) return false;
+
+    if (isExternalDrag) {
+      detachExternalWindowListeners();
+      invokeExternalFinishCallback();
+    }
+
+    pointerId = typeof startOpts.pointerId === 'number' ? startOpts.pointerId : null;
+    startX = startOpts.clientX;
+    startY = startOpts.clientY;
+    startTime = performance.now();
+    offsetX.value = 0;
+    offsetY.value = 0;
+    isDragging.value = true;
+    isExternalDrag = true;
+    externalReceivedHostMove = false;
+    externalFinishCallback = startOpts.onFinish ?? null;
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
+      window.addEventListener('pointerup', onWindowPointerUp);
+      window.addEventListener('pointercancel', onWindowPointerCancel);
+      window.addEventListener('blur', onWindowBlur);
+    }
+
+    return true;
+  }
+
+  function moveExternalDragDelta(dx: number, dy: number, eventPointerId?: number | null) {
+    if (!isDragging.value || !isExternalDrag || externalReceivedHostMove) return;
+    if (pointerId !== null && typeof eventPointerId === 'number' && eventPointerId !== pointerId) {
+      return;
+    }
+    offsetX.value = dx;
+    offsetY.value = dy;
+  }
+
+  function endExternalDrag(cancelled = false, eventPointerId?: number | null) {
+    if (!isDragging.value || !isExternalDrag) return;
+    if (pointerId !== null && typeof eventPointerId === 'number' && eventPointerId !== pointerId) {
+      return;
+    }
+    finishExternalDrag(cancelled);
+  }
+
   function onPointerDown(event: PointerEvent) {
     if (isFlyingOut.value) return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
+
+    if (isExternalDrag) {
+      detachExternalWindowListeners();
+      invokeExternalFinishCallback();
+      isExternalDrag = false;
+      externalReceivedHostMove = false;
+    }
 
     const target = event.currentTarget as HTMLElement | null;
     if (target && target.setPointerCapture) {
@@ -134,13 +290,13 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
   }
 
   function onPointerMove(event: PointerEvent) {
-    if (!isDragging.value || event.pointerId !== pointerId) return;
+    if (!isDragging.value || isExternalDrag || event.pointerId !== pointerId) return;
     offsetX.value = event.clientX - startX;
     offsetY.value = event.clientY - startY;
   }
 
   function finishDrag(event: PointerEvent, cancelled = false) {
-    if (!isDragging.value || event.pointerId !== pointerId) return;
+    if (!isDragging.value || isExternalDrag || event.pointerId !== pointerId) return;
 
     const target = event.currentTarget as HTMLElement | null;
     if (target && target.releasePointerCapture) {
@@ -154,35 +310,7 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     isDragging.value = false;
     pointerId = null;
 
-    if (cancelled) {
-      offsetX.value = 0;
-      offsetY.value = 0;
-      return;
-    }
-
-    const dx = offsetX.value;
-    const dy = offsetY.value;
-    const elapsed = Math.max(16, performance.now() - startTime);
-    const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
-    const dominantDistance = Math.max(absX, absY);
-    const velocity = dominantDistance / elapsed;
-
-    if (dominantDistance >= getThresholdPx() || (dominantDistance >= 36 && velocity >= velocityThreshold)) {
-      const direction: SwipeDirection =
-        absX >= absY ? (dx > 0 ? 'right' : 'left') : dy < 0 ? 'up' : 'down';
-      flyOut(direction);
-    } else {
-      offsetX.value = 0;
-      offsetY.value = 0;
-
-      if (dominantDistance < 10 && elapsed < 380 && options.onTap) {
-        const el = event.target as HTMLElement | null;
-        if (!el?.closest?.('button, a, input, textarea, select, [data-no-flip]')) {
-          options.onTap();
-        }
-      }
-    }
+    commitOrSnapBack(cancelled, (event.target as HTMLElement | null) ?? null);
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -197,6 +325,14 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     flyOut(direction);
   }
 
+  function cleanup() {
+    clearExitTimer();
+    detachExternalWindowListeners();
+    invokeExternalFinishCallback();
+    isExternalDrag = false;
+    externalReceivedHostMove = false;
+  }
+
   return {
     offsetX,
     offsetY,
@@ -209,7 +345,10 @@ export function useSwipeGesture(options: UseSwipeGestureOptions) {
     onPointerMove,
     onPointerUp,
     onPointerCancel,
+    startExternalDrag,
+    moveExternalDragDelta,
+    endExternalDrag,
     triggerSwipe,
-    cleanup: clearExitTimer,
+    cleanup,
   };
 }

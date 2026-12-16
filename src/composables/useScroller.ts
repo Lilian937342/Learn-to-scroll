@@ -8,7 +8,11 @@ import {
 } from '@/composables/useSettings';
 import { listActiveSubjectsWithSessions, type SubjectWithSessions } from '@/db/repositories/subjects';
 import { AlgorithmBridge, type Card, type ReviewMetadata } from '@/services/algoBridge';
-import { triggerSortHaptic, triggerUndoHaptic } from '@/services/capacitor';
+import {
+  triggerHapticFeedback,
+  triggerSortHaptic,
+  triggerUndoHaptic,
+} from '@/services/capacitor';
 import { LocalDatabase } from '@/services/localDatabase';
 import { requestHandler, toPlainClone } from '@/services/requestHandler';
 import {
@@ -25,6 +29,28 @@ import {
 } from '@/types/card';
 
 export type CardSide = 'front' | 'back';
+
+export interface CardDragStartRequest {
+  clientX: number;
+  clientY: number;
+  pointerId: number | null;
+  pointerType: string | null;
+  sourceIframe: HTMLIFrameElement | null;
+  cardBridge: CardBridge;
+}
+
+export interface CardDragMoveRequest {
+  dx: number;
+  dy: number;
+  pointerId: number | null;
+  cardBridge: CardBridge;
+}
+
+export interface CardDragEndRequest {
+  cancelled: boolean;
+  pointerId: number | null;
+  cardBridge: CardBridge;
+}
 
 export interface ScrollerSortedEntry {
   cardBridge: CardBridge;
@@ -123,6 +149,9 @@ export class CardBridge {
 
   private readonly flipListeners = new Set<(isFlipped: boolean, hasFlipped: boolean) => void>();
   private readonly onRequestSwipe?: (direction: SwipeDirection, cardBridge: CardBridge) => void;
+  private readonly onRequestDragStart?: (request: CardDragStartRequest) => void;
+  private readonly onRequestDragMove?: (request: CardDragMoveRequest) => void;
+  private readonly onRequestDragEnd?: (request: CardDragEndRequest) => void;
 
   constructor(
     card: Card,
@@ -130,6 +159,9 @@ export class CardBridge {
     options: {
       sequence?: number;
       onRequestSwipe?: (direction: SwipeDirection, cardBridge: CardBridge) => void;
+      onRequestDragStart?: (request: CardDragStartRequest) => void;
+      onRequestDragMove?: (request: CardDragMoveRequest) => void;
+      onRequestDragEnd?: (request: CardDragEndRequest) => void;
     } = {},
   ) {
     this.card = card;
@@ -138,6 +170,9 @@ export class CardBridge {
     this.subjectName = bridge.subjectName;
     this.sequence = options.sequence ?? 1;
     this.onRequestSwipe = options.onRequestSwipe;
+    this.onRequestDragStart = options.onRequestDragStart;
+    this.onRequestDragMove = options.onRequestDragMove;
+    this.onRequestDragEnd = options.onRequestDragEnd;
     this.cardKey = deriveCardKey(card, bridge.subjectId);
     this.id = card.id
       ? `${bridge.subjectId}-${card.id}-${generateCardBridgeId().slice(-4)}`
@@ -288,7 +323,8 @@ export class CardBridge {
         this.replyToIframe(
           requestId,
           {
-            ok: true,
+            ok: this.hasBack,
+            hasBack: this.hasBack,
             isFlipped: nextFlipped,
             hasFlipped: this.hasFlipped,
             flipCount: this.flipCount,
@@ -296,6 +332,95 @@ export class CardBridge {
           undefined,
           source,
         );
+        return;
+      }
+
+      case 'dragStart':
+      case 'drag:start':
+      case 'card:drag-start': {
+        const rawX = Number(payload.clientX ?? payload.x);
+        const rawY = Number(payload.clientY ?? payload.y);
+        if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
+          this.replyToIframe(
+            requestId,
+            null,
+            'dragStart requires numeric x/y (or clientX/clientY) coordinates.',
+            source,
+          );
+          return;
+        }
+
+        const sourceIframe =
+          source && source === this.backFrame?.contentWindow
+            ? this.backFrame
+            : source && source === this.frontFrame?.contentWindow
+              ? this.frontFrame
+              : this.frame;
+
+        let hostX = rawX;
+        let hostY = rawY;
+        if (payload.coordinateSpace !== 'host' && sourceIframe) {
+          const rect = sourceIframe.getBoundingClientRect();
+          const scaleX = sourceIframe.clientWidth > 0 ? rect.width / sourceIframe.clientWidth : 1;
+          const scaleY =
+            sourceIframe.clientHeight > 0 ? rect.height / sourceIframe.clientHeight : 1;
+          hostX = rect.left + rawX * scaleX;
+          hostY = rect.top + rawY * scaleY;
+        }
+
+        const pointerId =
+          typeof payload.pointerId === 'number' && Number.isFinite(payload.pointerId)
+            ? payload.pointerId
+            : null;
+        const pointerType = typeof payload.pointerType === 'string' ? payload.pointerType : null;
+
+        this.onRequestDragStart?.({
+          clientX: hostX,
+          clientY: hostY,
+          pointerId,
+          pointerType,
+          sourceIframe,
+          cardBridge: this,
+        });
+
+        this.replyToIframe(requestId, { ok: true }, undefined, source);
+        return;
+      }
+
+      case 'dragMove':
+      case 'drag:move': {
+        const dx = Number(payload.dx);
+        const dy = Number(payload.dy);
+        if (Number.isFinite(dx) && Number.isFinite(dy)) {
+          const pointerId =
+            typeof payload.pointerId === 'number' && Number.isFinite(payload.pointerId)
+              ? payload.pointerId
+              : null;
+          this.onRequestDragMove?.({ dx, dy, pointerId, cardBridge: this });
+        }
+        return;
+      }
+
+      case 'dragEnd':
+      case 'drag:end': {
+        const pointerId =
+          typeof payload.pointerId === 'number' && Number.isFinite(payload.pointerId)
+            ? payload.pointerId
+            : null;
+        this.onRequestDragEnd?.({
+          cancelled: Boolean(payload.cancelled),
+          pointerId,
+          cardBridge: this,
+        });
+        return;
+      }
+
+      case 'haptic':
+      case 'haptics':
+      case 'card:haptic':
+      case 'vibrate': {
+        const triggered = await triggerHapticFeedback(payload);
+        this.replyToIframe(requestId, { ok: triggered }, undefined, source);
         return;
       }
 
@@ -428,6 +553,9 @@ const buckets = shallowReactive<Record<SwipeDirection, ScrollerSortedEntry[]>>({
 const activeCardsById = new Map<string, CardBridge>();
 const inFlightReviewKeys = new Set<string>();
 const swipeListeners = new Set<(direction: SwipeDirection, cardBridge: CardBridge) => void>();
+const dragStartListeners = new Set<(request: CardDragStartRequest) => void>();
+const dragMoveListeners = new Set<(request: CardDragMoveRequest) => void>();
+const dragEndListeners = new Set<(request: CardDragEndRequest) => void>();
 
 let cardSequenceCounter = 0;
 let windowListenerBound = false;
@@ -476,6 +604,21 @@ function findBridgeByKey(key: string): AlgorithmBridge | null {
   return null;
 }
 
+function findCardByWindow(source: MessageEventSource | null): CardBridge | null {
+  if (!source) return null;
+  for (const card of queue.value) {
+    if (card.frontFrame?.contentWindow === source || card.backFrame?.contentWindow === source) {
+      return card;
+    }
+  }
+  for (const card of activeCardsById.values()) {
+    if (card.frontFrame?.contentWindow === source || card.backFrame?.contentWindow === source) {
+      return card;
+    }
+  }
+  return null;
+}
+
 export const messageHandler = (event: MessageEvent<unknown>): void => {
   const msg = validateMessage(event.data);
   if (!msg) return;
@@ -507,6 +650,13 @@ export const messageHandler = (event: MessageEvent<unknown>): void => {
     }
 
     void targetCard.handleMessage(msg.action, msg.payload, msg.requestId, event.source);
+    return;
+  }
+
+  // Fallback: allow card iframes to post messages without repeating `card: cardId`
+  const ownerCard = findCardByWindow(event.source);
+  if (ownerCard) {
+    void ownerCard.handleMessage(msg.action, msg.payload, msg.requestId, event.source);
   }
 };
 
@@ -519,6 +669,24 @@ function ensureWindowMessageListener(): void {
 function notifyCardSwipeRequest(direction: SwipeDirection, cardBridge: CardBridge): void {
   for (const listener of swipeListeners) {
     listener(direction, cardBridge);
+  }
+}
+
+function notifyCardDragStartRequest(request: CardDragStartRequest): void {
+  for (const listener of dragStartListeners) {
+    listener(request);
+  }
+}
+
+function notifyCardDragMoveRequest(request: CardDragMoveRequest): void {
+  for (const listener of dragMoveListeners) {
+    listener(request);
+  }
+}
+
+function notifyCardDragEndRequest(request: CardDragEndRequest): void {
+  for (const listener of dragEndListeners) {
+    listener(request);
   }
 }
 
@@ -639,6 +807,33 @@ export function onCardRequestedSwipe(
   };
 }
 
+export function onCardRequestedDragStart(
+  listener: (request: CardDragStartRequest) => void,
+): () => void {
+  dragStartListeners.add(listener);
+  return () => {
+    dragStartListeners.delete(listener);
+  };
+}
+
+export function onCardRequestedDragMove(
+  listener: (request: CardDragMoveRequest) => void,
+): () => void {
+  dragMoveListeners.add(listener);
+  return () => {
+    dragMoveListeners.delete(listener);
+  };
+}
+
+export function onCardRequestedDragEnd(
+  listener: (request: CardDragEndRequest) => void,
+): () => void {
+  dragEndListeners.add(listener);
+  return () => {
+    dragEndListeners.delete(listener);
+  };
+}
+
 export function useScroller() {
   const { settings } = useSettings();
   const visibleCards = computed(() =>
@@ -733,6 +928,9 @@ export function useScroller() {
       new CardBridge(card, bridge, {
         sequence: cardSequenceCounter,
         onRequestSwipe: notifyCardSwipeRequest,
+        onRequestDragStart: notifyCardDragStartRequest,
+        onRequestDragMove: notifyCardDragMoveRequest,
+        onRequestDragEnd: notifyCardDragEndRequest,
       }),
     );
     activeCardsById.set(cardBridge.id, cardBridge);

@@ -138,7 +138,7 @@ export async function createIframeEntryUrl(blob: Blob): Promise<IframeEntryHandl
           status: 200,
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-store',
+            'Cache-Control': 'private, max-age=60',
           },
         }),
       );

@@ -9,6 +9,33 @@ export default defineConfig(() => {
     plugins: [
       vue(),
       tailwindcss(),
+      {
+        name: 'reject-unhandled-data-prefix',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            if (req.url && req.url.startsWith('/__data__/')) {
+              res.statusCode = 404;
+              res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              res.end('Local deck data must be served by /sw-data.js.');
+              return;
+            }
+            next();
+          });
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use((req, res, next) => {
+            if (req.url && req.url.startsWith('/__data__/')) {
+              res.statusCode = 404;
+              res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              res.end('Local deck data must be served by /sw-data.js.');
+              return;
+            }
+            next();
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

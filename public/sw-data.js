@@ -30,7 +30,9 @@ const MIME_BY_EXT = {
   css: 'text/css; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
   mjs: 'text/javascript; charset=utf-8',
+  cjs: 'text/javascript; charset=utf-8',
   html: 'text/html; charset=utf-8',
+  htm: 'text/html; charset=utf-8',
   txt: 'text/plain; charset=utf-8',
   xml: 'application/xml; charset=utf-8',
   wasm: 'application/wasm',
@@ -190,7 +192,10 @@ async function handleDataFetch(request, url) {
     }
     return new Response('Card entry not found', {
       status: 404,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+      },
     });
   }
 
@@ -198,7 +203,10 @@ async function handleDataFetch(request, url) {
   if (!capacitorKey) {
     return new Response('Invalid data path', {
       status: 400,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+      },
     });
   }
 
@@ -207,7 +215,10 @@ async function handleDataFetch(request, url) {
     if (!entry || entry.type !== 'file') {
       return new Response('Not found', {
         status: 404,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+        },
       });
     }
 
@@ -228,7 +239,10 @@ async function handleDataFetch(request, url) {
   } catch (error) {
     return new Response(error instanceof Error ? error.message : 'IndexedDB read failed', {
       status: 500,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+      },
     });
   }
 }

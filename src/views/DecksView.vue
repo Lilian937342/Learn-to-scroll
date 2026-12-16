@@ -71,13 +71,41 @@ const totalTimeProportion = computed(() =>
   activeSubjects.value.reduce((acc, s) => acc + Math.max(0, s.timeProportion), 0),
 );
 
-function sharePercent(subject: SubjectWithSessions): number {
+const totalSessionProportion = computed(() =>
+  activeSubjects.value.reduce((acc, s) => acc + Math.max(0, s.sessionProportion), 0),
+);
+
+function timeSharePercent(subject: SubjectWithSessions): number {
   if (subject.excluded !== 0) return 0;
   const total = totalTimeProportion.value;
   if (total <= 0) {
     return activeSubjects.value.length > 0 ? Math.round(100 / activeSubjects.value.length) : 0;
   }
   return Math.round((Math.max(0, subject.timeProportion) / total) * 100);
+}
+
+function sessionSharePercent(subject: SubjectWithSessions): number {
+  if (subject.excluded !== 0) return 0;
+  const total = totalSessionProportion.value;
+  if (total <= 0) {
+    return activeSubjects.value.length > 0 ? Math.round(100 / activeSubjects.value.length) : 0;
+  }
+  return Math.round((Math.max(0, subject.sessionProportion) / total) * 100);
+}
+
+function syncAlgoParamsFromSubjects() {
+  const algo = scroller.algorithm.value;
+  if (!algo) return;
+  const byId = new Map(subjects.value.map((s) => [s.id, s]));
+  for (const poolItem of algo.pool) {
+    const updated = byId.get(poolItem.id);
+    if (!updated) continue;
+    poolItem.sessionDurationMs = updated.sessionDurationMs;
+    poolItem.timeProportion = updated.timeProportion;
+    poolItem.sessionProportion = updated.sessionProportion;
+    poolItem.lambda = updated.lambda;
+  }
+  algo.computeDebts();
 }
 
 function handleBack() {
@@ -282,11 +310,18 @@ async function handleToggleExcluded(subject: SubjectWithSessions) {
   }
 }
 
+function applySessionMinutesPreview(subject: SubjectWithSessions, event: Event) {
+  const minutes = Number((event.target as HTMLInputElement).value);
+  if (!Number.isFinite(minutes) || minutes <= 0) return;
+  subject.sessionDurationMs = Math.round(minutes * 60_000);
+}
+
 async function handleSessionMinutesChange(subject: SubjectWithSessions, event: Event) {
   const minutes = Number((event.target as HTMLInputElement).value);
   if (!Number.isFinite(minutes) || minutes <= 0) return;
   const durationMs = Math.round(minutes * 60_000);
   subject.sessionDurationMs = durationMs;
+  syncAlgoParamsFromSubjects();
   try {
     await updateSubjectParams(subject.id, { sessionDurationMs: durationMs });
   } catch (err) {
@@ -294,19 +329,91 @@ async function handleSessionMinutesChange(subject: SubjectWithSessions, event: E
   }
 }
 
-async function handleTimeProportionChange(subject: SubjectWithSessions, event: Event) {
-  const value = Number((event.target as HTMLInputElement).value);
-  if (!Number.isFinite(value) || value < 0) return;
-  subject.timeProportion = value;
-  subject.sessionProportion = value;
-  try {
-    await updateSubjectParams(subject.id, {
-      timeProportion: value,
-      sessionProportion: value,
-    });
-  } catch (err) {
-    viewError.value = err instanceof Error ? err.message : 'Could not update proportion weight.';
+function rebalanceShare(
+  subject: SubjectWithSessions,
+  field: 'timeProportion' | 'sessionProportion',
+  rawPercent: number,
+) {
+  if (!Number.isFinite(rawPercent) || subject.excluded !== 0) return;
+  const active = activeSubjects.value;
+  if (active.length <= 1) {
+    subject[field] = 1;
+    syncAlgoParamsFromSubjects();
+    return;
   }
+
+  const clampedPercent = Math.max(0, Math.min(100, Math.round(rawPercent)));
+  const targetFrac = clampedPercent / 100;
+  const remainingFrac = Math.max(0, 1 - targetFrac);
+  const others = active.filter((s) => s.id !== subject.id);
+  const otherSum = others.reduce((acc, s) => acc + Math.max(0, s[field]), 0);
+
+  subject[field] = Number(targetFrac.toFixed(4));
+  for (const other of others) {
+    if (otherSum > 0) {
+      other[field] = Number(((Math.max(0, other[field]) / otherSum) * remainingFrac).toFixed(4));
+    } else {
+      other[field] = Number((remainingFrac / others.length).toFixed(4));
+    }
+  }
+  syncAlgoParamsFromSubjects();
+}
+
+function handleShareInput(
+  subject: SubjectWithSessions,
+  field: 'timeProportion' | 'sessionProportion',
+  event: Event,
+) {
+  const value = Number((event.target as HTMLInputElement).value);
+  rebalanceShare(subject, field, value);
+}
+
+async function handleShareChange(
+  subject: SubjectWithSessions,
+  field: 'timeProportion' | 'sessionProportion',
+  event: Event,
+) {
+  const value = Number((event.target as HTMLInputElement).value);
+  rebalanceShare(subject, field, value);
+  try {
+    await Promise.all(
+      activeSubjects.value.map((s) => updateSubjectParams(s.id, { [field]: s[field] })),
+    );
+  } catch (err) {
+    viewError.value =
+      err instanceof Error
+        ? err.message
+        : `Could not update ${field === 'timeProportion' ? 'time' : 'session'} share.`;
+  }
+}
+
+async function handleEqualizeShares() {
+  const active = activeSubjects.value;
+  if (active.length < 2) return;
+  const equal = Number((1 / active.length).toFixed(4));
+  for (const subject of active) {
+    subject.timeProportion = equal;
+    subject.sessionProportion = equal;
+  }
+  syncAlgoParamsFromSubjects();
+  try {
+    await Promise.all(
+      active.map((s) =>
+        updateSubjectParams(s.id, {
+          timeProportion: equal,
+          sessionProportion: equal,
+        }),
+      ),
+    );
+  } catch (err) {
+    viewError.value = err instanceof Error ? err.message : 'Could not equalize subject shares.';
+  }
+}
+
+function applyLambdaPreview(subject: SubjectWithSessions, event: Event) {
+  const value = Number((event.target as HTMLInputElement).value);
+  if (!Number.isFinite(value)) return;
+  subject.lambda = Math.min(1, Math.max(0, value));
 }
 
 async function handleLambdaChange(subject: SubjectWithSessions, event: Event) {
@@ -314,6 +421,7 @@ async function handleLambdaChange(subject: SubjectWithSessions, event: Event) {
   if (!Number.isFinite(value)) return;
   const clamped = Math.min(1, Math.max(0, value));
   subject.lambda = clamped;
+  syncAlgoParamsFromSubjects();
   try {
     await updateSubjectParams(subject.id, { lambda: clamped });
   } catch (err) {
@@ -726,9 +834,19 @@ onBeforeUnmount(() => {
               {{ scroller.totalSorted.value }} sorted
             </p>
           </div>
-          <span class="font-mono text-xs text-[#63635E] tabular-nums shrink-0">
-            {{ subjects.length }} {{ subjects.length === 1 ? 'subject' : 'subjects' }}
-          </span>
+          <div class="flex items-center gap-3 shrink-0">
+            <button
+              v-if="activeSubjects.length >= 2"
+              type="button"
+              class="min-h-[44px] rounded-lg px-2 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] cursor-pointer whitespace-nowrap"
+              @click="handleEqualizeShares"
+            >
+              Equalize shares
+            </button>
+            <span class="font-mono text-xs text-[#63635E] tabular-nums">
+              {{ subjects.length }} {{ subjects.length === 1 ? 'subject' : 'subjects' }}
+            </span>
+          </div>
         </div>
 
         <!-- Empty State -->
@@ -775,7 +893,8 @@ onBeforeUnmount(() => {
                     {{ subject.description }}
                   </p>
                   <p class="mt-2 font-mono text-[11px] text-[#7A7A73] tabular-nums break-all">
-                    v{{ subject.version }} · Share {{ sharePercent(subject) }}% ·
+                    v{{ subject.version }} · Time {{ timeSharePercent(subject) }}% ·
+                    Sessions {{ sessionSharePercent(subject) }}% ·
                     {{ subject.sessions.length }} sessions · {{ formatTotalStudyMinutes(subject) }} ·
                     {{ subject.root }}
                   </p>
@@ -808,14 +927,66 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- Scheduling Sliders -->
-              <div class="grid grid-cols-1 gap-4 border-t border-[#EAEAE5] pt-3.5 sm:grid-cols-3">
+              <div class="grid grid-cols-1 gap-4 border-t border-[#EAEAE5] pt-3.5 sm:grid-cols-2">
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <label
+                      :for="`time-share-${subject.id}`"
+                      class="text-xs font-medium text-[#52524E]"
+                    >
+                      Time share
+                    </label>
+                    <span class="font-mono text-xs text-[#141413] tabular-nums">
+                      {{ timeSharePercent(subject) }}%
+                    </span>
+                  </div>
+                  <input
+                    :id="`time-share-${subject.id}`"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    :disabled="subject.excluded !== 0 || activeSubjects.length <= 1"
+                    :value="timeSharePercent(subject)"
+                    class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    @input="handleShareInput(subject, 'timeProportion', $event)"
+                    @change="handleShareChange(subject, 'timeProportion', $event)"
+                  />
+                </div>
+
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <label
+                      :for="`session-share-${subject.id}`"
+                      class="text-xs font-medium text-[#52524E]"
+                    >
+                      Session share
+                    </label>
+                    <span class="font-mono text-xs text-[#141413] tabular-nums">
+                      {{ sessionSharePercent(subject) }}%
+                    </span>
+                  </div>
+                  <input
+                    :id="`session-share-${subject.id}`"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    :disabled="subject.excluded !== 0 || activeSubjects.length <= 1"
+                    :value="sessionSharePercent(subject)"
+                    class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    @input="handleShareInput(subject, 'sessionProportion', $event)"
+                    @change="handleShareChange(subject, 'sessionProportion', $event)"
+                  />
+                </div>
+
                 <div>
                   <div class="flex items-center justify-between gap-2">
                     <label
                       :for="`duration-${subject.id}`"
                       class="text-xs font-medium text-[#52524E]"
                     >
-                      Session
+                      Session length
                     </label>
                     <span class="font-mono text-xs text-[#141413] tabular-nums">
                       {{ Math.max(1, Math.round(subject.sessionDurationMs / 60_000)) }} min
@@ -830,32 +1001,8 @@ onBeforeUnmount(() => {
                     :disabled="subject.excluded !== 0"
                     :value="Math.max(1, Math.round(subject.sessionDurationMs / 60_000))"
                     class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    @input="applySessionMinutesPreview(subject, $event)"
                     @change="handleSessionMinutesChange(subject, $event)"
-                  />
-                </div>
-
-                <div>
-                  <div class="flex items-center justify-between gap-2">
-                    <label
-                      :for="`proportion-${subject.id}`"
-                      class="text-xs font-medium text-[#52524E]"
-                    >
-                      Weight
-                    </label>
-                    <span class="font-mono text-xs text-[#141413] tabular-nums">
-                      {{ subject.timeProportion.toFixed(1) }}×
-                    </span>
-                  </div>
-                  <input
-                    :id="`proportion-${subject.id}`"
-                    type="range"
-                    min="0.1"
-                    max="5"
-                    step="0.1"
-                    :disabled="subject.excluded !== 0"
-                    :value="subject.timeProportion"
-                    class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
-                    @change="handleTimeProportionChange(subject, $event)"
                   />
                 </div>
 
@@ -865,7 +1012,7 @@ onBeforeUnmount(() => {
                       :for="`lambda-${subject.id}`"
                       class="text-xs font-medium text-[#52524E]"
                     >
-                      Lambda (λ)
+                      Time vs. session (λ)
                     </label>
                     <span class="font-mono text-xs text-[#141413] tabular-nums">
                       {{ subject.lambda.toFixed(2) }}
@@ -880,8 +1027,13 @@ onBeforeUnmount(() => {
                     :disabled="subject.excluded !== 0"
                     :value="subject.lambda"
                     class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    @input="applyLambdaPreview(subject, $event)"
                     @change="handleLambdaChange(subject, $event)"
                   />
+                  <div class="mt-1 flex items-center justify-between text-[10px] text-[#7A7A73]">
+                    <span>Sessions</span>
+                    <span>Time</span>
+                  </div>
                 </div>
               </div>
 

@@ -5,8 +5,9 @@ import { Directory } from '@capacitor/filesystem';
 import { AlertCircle, ArrowLeft, FolderArchive, RefreshCw } from 'lucide-vue-next';
 import { useScroller } from '@/composables/useScroller';
 import { getSubjectById } from '@/db/repositories/subjects';
+import { createIframeEntryUrl, type IframeEntryHandle } from '@/services/dataServiceWorker';
 import { DeckSettingsBridge } from '@/services/deckSettingsBridge';
-import { generateWebappBlob, hasDeckSettingsApp } from '@/services/iframeLoader';
+import { generateWebappBlob, resolveDeckSettingsDir } from '@/services/iframeLoader';
 import { navigateBack } from '@/services/navigation';
 import {
   DEV_SERVER_ROOT,
@@ -23,12 +24,14 @@ const isTestDeck = computed(() => subjectId.value === DEV_SERVER_SUBJECT_ID);
 
 const deckName = ref('Deck Dashboard');
 const iframeUrl = ref<string | null>(null);
+const iframeSandbox = ref<string>('allow-scripts allow-forms allow-modals allow-popups');
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 const loading = ref(true);
 const missingSettingsApp = ref(false);
 const errorMessage = ref<string | null>(null);
 
 let activeBridge: DeckSettingsBridge | null = null;
+let entryHandle: IframeEntryHandle | null = null;
 let loadRunId = 0;
 
 function parseStateJson(raw: string | null | undefined): Record<string, unknown> {
@@ -49,10 +52,11 @@ function cleanupResources() {
     activeBridge.dispose();
     activeBridge = null;
   }
-  if (iframeUrl.value) {
-    URL.revokeObjectURL(iframeUrl.value);
-    iframeUrl.value = null;
+  if (entryHandle) {
+    entryHandle.revoke();
+    entryHandle = null;
   }
+  iframeUrl.value = null;
 }
 
 async function loadDeckSettings() {
@@ -109,16 +113,15 @@ async function loadDeckSettings() {
       document.title = `${resolvedName} · Dashboard`;
     }
 
-    const exists = await hasDeckSettingsApp(resolvedRoot, Directory.Data);
+    const settingsDir = await resolveDeckSettingsDir(resolvedRoot, Directory.Data);
     if (currentRun !== loadRunId) return;
 
-    if (!exists) {
+    if (!settingsDir) {
       missingSettingsApp.value = true;
       loading.value = false;
       return;
     }
 
-    const settingsDir = `${resolvedRoot.replace(/\/+$/, '')}/settings`;
     const blob = await generateWebappBlob({
       directory: Directory.Data,
       path: settingsDir,
@@ -142,8 +145,16 @@ async function loadDeckSettings() {
       },
     });
 
+    const nextHandle = await createIframeEntryUrl(blob);
+    if (currentRun !== loadRunId) {
+      nextHandle.revoke();
+      return;
+    }
+
     activeBridge = bridge;
-    iframeUrl.value = URL.createObjectURL(blob);
+    entryHandle = nextHandle;
+    iframeSandbox.value = `${nextHandle.sandbox} allow-modals allow-popups`;
+    iframeUrl.value = nextHandle.url;
     loading.value = false;
   } catch (err) {
     if (currentRun !== loadRunId) return;
@@ -271,7 +282,7 @@ onBeforeUnmount(() => {
         ref="iframeRef"
         :src="iframeUrl"
         :title="`${deckName} dashboard`"
-        sandbox="allow-scripts allow-forms allow-modals allow-popups"
+        :sandbox="iframeSandbox"
         class="h-full w-full flex-1 border-0 bg-white pb-safe"
         @load="handleIframeLoad"
       />

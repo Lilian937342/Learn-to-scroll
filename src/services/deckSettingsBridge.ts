@@ -1,6 +1,7 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { updateSubjectStateJson } from '@/db/repositories/subjects';
 import type { AlgorithmBridge } from '@/services/algoBridge';
+import { triggerHapticFeedback } from '@/services/capacitor';
 import { LocalDatabase, type LocalSqlMethod } from '@/services/localDatabase';
 import { toPlainClone } from '@/services/requestHandler';
 
@@ -318,6 +319,14 @@ export class DeckSettingsBridge {
             err instanceof Error ? err.message : 'Failed to refresh queue.',
           );
         }
+        return;
+      }
+
+      case 'haptic':
+      case 'haptics':
+      case 'vibrate': {
+        const triggered = await triggerHapticFeedback(payload);
+        this.replyToIframe(requestId, { ok: triggered });
         return;
       }
 

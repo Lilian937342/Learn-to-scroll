@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue';
 import Card from '@/components/Card.vue';
-import { onCardRequestedSwipe, type CardBridge } from '@/composables/useScroller';
+import {
+  onCardRequestedDragEnd,
+  onCardRequestedDragMove,
+  onCardRequestedDragStart,
+  onCardRequestedSwipe,
+  type CardBridge,
+} from '@/composables/useScroller';
 import { useSettings } from '@/composables/useSettings';
 import { useSwipeGesture } from '@/composables/useSwipeGesture';
 import type { SwipeDirection } from '@/types/card';
@@ -29,6 +35,9 @@ const gesture = useSwipeGesture({
 });
 
 let unsubscribeCardSwipe: (() => void) | null = null;
+let unsubscribeDragStart: (() => void) | null = null;
+let unsubscribeDragMove: (() => void) | null = null;
+let unsubscribeDragEnd: (() => void) | null = null;
 
 onMounted(() => {
   unsubscribeCardSwipe = onCardRequestedSwipe((direction, cardBridge) => {
@@ -37,10 +46,78 @@ onMounted(() => {
       gesture.triggerSwipe(direction);
     }
   });
+
+  unsubscribeDragStart = onCardRequestedDragStart((request) => {
+    const top = props.cards[0];
+    if (!top || top.id !== request.cardBridge.id) return;
+
+    const sourceIframe = request.sourceIframe;
+    if (sourceIframe) {
+      // Immediately disable pointer events on the iframe before the next microtask so
+      // subsequent pointermove/pointerup events route directly to the host window.
+      sourceIframe.style.pointerEvents = 'none';
+    }
+
+    const started = gesture.startExternalDrag({
+      clientX: request.clientX,
+      clientY: request.clientY,
+      pointerId: request.pointerId,
+      onFinish: () => {
+        if (sourceIframe) {
+          sourceIframe.style.pointerEvents = '';
+          sourceIframe.contentWindow?.postMessage(
+            {
+              action: 'dragTrack',
+              payload: { active: false, cardId: top.id },
+            },
+            '*',
+          );
+        }
+      },
+    });
+
+    if (!started) {
+      if (sourceIframe) {
+        sourceIframe.style.pointerEvents = '';
+      }
+      return;
+    }
+
+    // For touch/pen (or unspecified pointer types), activate the iframe's touch-relay fallback
+    // in case the mobile browser holds implicit touch pointer capture inside the iframe.
+    if (sourceIframe && request.pointerType !== 'mouse') {
+      sourceIframe.contentWindow?.postMessage(
+        {
+          action: 'dragTrack',
+          payload: {
+            active: true,
+            cardId: top.id,
+            pointerId: request.pointerId,
+          },
+        },
+        '*',
+      );
+    }
+  });
+
+  unsubscribeDragMove = onCardRequestedDragMove((request) => {
+    const top = props.cards[0];
+    if (!top || top.id !== request.cardBridge.id) return;
+    gesture.moveExternalDragDelta(request.dx, request.dy, request.pointerId);
+  });
+
+  unsubscribeDragEnd = onCardRequestedDragEnd((request) => {
+    const top = props.cards[0];
+    if (!top || top.id !== request.cardBridge.id) return;
+    gesture.endExternalDrag(request.cancelled, request.pointerId);
+  });
 });
 
 onBeforeUnmount(() => {
   unsubscribeCardSwipe?.();
+  unsubscribeDragStart?.();
+  unsubscribeDragMove?.();
+  unsubscribeDragEnd?.();
   gesture.cleanup();
 });
 

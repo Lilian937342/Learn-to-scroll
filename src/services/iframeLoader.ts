@@ -114,27 +114,46 @@ function ensureTrailingSlash(url: string): string {
   return url.endsWith('/') ? url : `${url}/`;
 }
 
-function escapeHtmlAttr(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+function splitRefSuffix(rawRef: string): string {
+  const trimmed = rawRef.trim();
+  const qIdx = trimmed.indexOf('?');
+  const hIdx = trimmed.indexOf('#');
+  if (qIdx === -1 && hIdx === -1) return '';
+  if (qIdx === -1) return trimmed.slice(hIdx);
+  if (hIdx === -1) return trimmed.slice(qIdx);
+  return trimmed.slice(Math.min(qIdx, hIdx));
 }
 
-function injectBaseTag(html: string, baseUrl: string): string {
-  const baseTag = `<base href="${escapeHtmlAttr(ensureTrailingSlash(baseUrl))}">`;
+function sanitizeInlineScript(js: string): string {
+  return js.replace(/<\/(script)(?=[\s/>])/gi, '<\\/$1');
+}
 
-  if (/<base\b[^>]*>/i.test(html)) {
-    return html.replace(/<base\b[^>]*>/i, () => baseTag);
+function sanitizeInlineStyle(css: string): string {
+  return css.replace(/<\/(style)(?=[\s/>])/gi, '<\\/$1');
+}
+
+function serializeHtmlDocument(doc: Document): string {
+  let doctype = '<!DOCTYPE html>';
+  if (doc.doctype) {
+    const { name, publicId, systemId } = doc.doctype;
+    const pub = publicId ? ` PUBLIC "${publicId}"` : '';
+    const sys = systemId ? `${publicId ? '' : ' SYSTEM'} "${systemId}"` : '';
+    doctype = `<!DOCTYPE ${name}${pub}${sys}>`;
+  }
+  return `${doctype}\n${doc.documentElement.outerHTML}`;
+}
+
+function setDocumentBaseHref(doc: Document, baseUrl: string): void {
+  const href = ensureTrailingSlash(baseUrl);
+  const existingBase = doc.head.querySelector('base');
+  if (existingBase) {
+    existingBase.setAttribute('href', href);
+    return;
   }
 
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/<head\b[^>]*>/i, (match) => `${match}\n    ${baseTag}`);
-  }
-
-  return `${baseTag}\n${html}`;
+  const baseEl = doc.createElement('base');
+  baseEl.setAttribute('href', href);
+  doc.head.insertBefore(baseEl, doc.head.firstChild);
 }
 
 /**
@@ -142,9 +161,8 @@ function injectBaseTag(html: string, baseUrl: string): string {
  * non-interactive areas inside the iframe notifies the host card to flip smoothly while
  * preserving buttons, links, inputs, audio/video controls, and text selection.
  */
-function buildFlipTapScript(side: 'front' | 'back'): string {
-  return `<script>
-(function(){
+function buildFlipTapScriptCode(side: 'front' | 'back'): string {
+  return `(function(){
   var qsCardId = null;
   var startX = 0, startY = 0, startT = 0;
   var INTERACTIVE = 'button,a,input,textarea,select,label,summary,audio,video,[role="button"],[contenteditable="true"],[data-no-flip]';
@@ -170,16 +188,81 @@ function buildFlipTapScript(side: 'front' | 'back'): string {
     if (el && el.closest && el.closest(INTERACTIVE)) return;
     window.parent.postMessage({ card: qsCardId, action: 'flip', payload: { side: '${side}' } }, '*');
   });
-})();
-<\\/script>`.replace('<\\/script>', '</script>');
+})();`;
 }
 
-function injectFlipScript(html: string, side: 'front' | 'back'): string {
-  const snippet = buildFlipTapScript(side);
-  if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, (match) => `${snippet}\n${match}`);
+/**
+ * Lightweight fallback injected into card iframes so touch drags started via `dragStart`
+ * continue smoothly on mobile browsers/WebViews that keep implicit touch pointer capture
+ * inside the iframe. Desktop mouse drags are tracked directly on the host window.
+ */
+function buildTouchDragRelayScriptCode(): string {
+  return `(function(){
+  var qsCardId = null;
+  var lastDown = null;
+  var activeTrack = null;
+  window.addEventListener('message', function(ev) {
+    var msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.action === 'state' && msg.payload && msg.payload.cardId) {
+      qsCardId = msg.payload.cardId;
+      return;
+    }
+    if (msg.action === 'dragTrack' && msg.payload) {
+      if (!msg.payload.active) {
+        activeTrack = null;
+        return;
+      }
+      var targetId = typeof msg.payload.pointerId === 'number' ? msg.payload.pointerId : (lastDown ? lastDown.id : null);
+      if (lastDown && lastDown.ended && (targetId === null || lastDown.id === targetId)) {
+        window.parent.postMessage({ card: msg.payload.cardId || qsCardId, action: 'dragEnd', payload: { cancelled: false, pointerId: targetId } }, '*');
+        return;
+      }
+      activeTrack = {
+        cardId: msg.payload.cardId || qsCardId,
+        pointerId: targetId,
+        startSx: lastDown && (targetId === null || lastDown.id === targetId) ? lastDown.sx : null,
+        startSy: lastDown && (targetId === null || lastDown.id === targetId) ? lastDown.sy : null
+      };
+    }
+  });
+  document.addEventListener('pointerdown', function(ev) {
+    lastDown = { id: ev.pointerId, sx: ev.screenX, sy: ev.screenY, ended: false };
+  }, { passive: true, capture: true });
+  window.addEventListener('pointermove', function(ev) {
+    if (!activeTrack) return;
+    if (activeTrack.pointerId !== null && ev.pointerId !== activeTrack.pointerId) return;
+    if (activeTrack.startSx === null) {
+      activeTrack.startSx = ev.screenX;
+      activeTrack.startSy = ev.screenY;
+    }
+    window.parent.postMessage({
+      card: activeTrack.cardId || qsCardId,
+      action: 'dragMove',
+      payload: {
+        dx: ev.screenX - activeTrack.startSx,
+        dy: ev.screenY - activeTrack.startSy,
+        pointerId: ev.pointerId
+      }
+    }, '*');
+  }, { passive: true, capture: true });
+  function finishRelay(ev, cancelled) {
+    if (lastDown && lastDown.id === ev.pointerId) {
+      lastDown.ended = true;
+    }
+    if (!activeTrack) return;
+    if (activeTrack.pointerId !== null && ev.pointerId !== activeTrack.pointerId) return;
+    var cardId = activeTrack.cardId || qsCardId;
+    activeTrack = null;
+    window.parent.postMessage({
+      card: cardId,
+      action: 'dragEnd',
+      payload: { cancelled: cancelled, pointerId: ev.pointerId }
+    }, '*');
   }
-  return `${html}\n${snippet}`;
+  window.addEventListener('pointerup', function(ev) { finishRelay(ev, false); }, { capture: true });
+  window.addEventListener('pointercancel', function(ev) { finishRelay(ev, true); }, { capture: true });
+})();`;
 }
 
 async function readUtf8File(directory: Directory, path: string): Promise<string> {
@@ -196,6 +279,15 @@ async function tryReadUtf8File(directory: Directory, path: string): Promise<stri
     return await readUtf8File(directory, path);
   } catch {
     return null;
+  }
+}
+
+async function fileExistsInDir(directory: Directory, path: string): Promise<boolean> {
+  try {
+    const info = await Filesystem.stat({ directory, path });
+    return info.type === 'file';
+  } catch {
+    return false;
   }
 }
 
@@ -270,68 +362,45 @@ async function readCardEntryHtmls(
   throw new Error(`No front.html, app.html, or index.html found in "${basePath}".`);
 }
 
-interface ExtractedRef {
-  fullMatch: string;
-  path: string;
-  extraAttrs?: string;
+interface ParsedAssetRefs {
+  doc: Document;
+  styleNodes: Array<{ el: HTMLLinkElement; path: string }>;
+  scriptNodes: Array<{ el: HTMLScriptElement; path: string; suffix: string }>;
 }
 
-function extractLocalRefs(
-  html: string,
+function parseHtmlAndCollectRefs(
+  rawHtml: string,
   basePath: string,
-  regex: RegExp,
-  hrefGroupIndex: number,
   pathOptions: ConfinedPathOptions,
-): ExtractedRef[] {
-  const items: ExtractedRef[] = [];
-  for (const match of html.matchAll(regex)) {
-    const ref = match[hrefGroupIndex];
-    if (!ref) continue;
-    const resolved = resolveConfinedPath(basePath, ref, pathOptions);
+): ParsedAssetRefs {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(rawHtml, 'text/html');
+
+  const styleNodes: Array<{ el: HTMLLinkElement; path: string }> = [];
+  for (const link of Array.from(doc.querySelectorAll('link[href]'))) {
+    const rel = (link.getAttribute('rel') ?? '').toLowerCase().split(/\s+/);
+    if (!rel.includes('stylesheet')) continue;
+    const href = link.getAttribute('href');
+    if (!href) continue;
+    const resolved = resolveConfinedPath(basePath, href, pathOptions);
     if (!resolved) continue;
-    items.push({
-      fullMatch: match[0],
+    styleNodes.push({ el: link as HTMLLinkElement, path: resolved });
+  }
+
+  const scriptNodes: Array<{ el: HTMLScriptElement; path: string; suffix: string }> = [];
+  for (const script of Array.from(doc.querySelectorAll('script[src]'))) {
+    const src = script.getAttribute('src');
+    if (!src) continue;
+    const resolved = resolveConfinedPath(basePath, src, pathOptions);
+    if (!resolved) continue;
+    scriptNodes.push({
+      el: script as HTMLScriptElement,
       path: resolved,
-      extraAttrs: match[1] && match[3] ? `${match[1]} ${match[3]}` : match[1] ?? '',
+      suffix: splitRefSuffix(src),
     });
   }
-  return items;
-}
 
-function collectRefs(
-  html: string,
-  basePath: string,
-  pathOptions: ConfinedPathOptions,
-): {
-  styleRefs: ExtractedRef[];
-  scriptRefs: ExtractedRef[];
-} {
-  const styleRefs = [
-    ...extractLocalRefs(
-      html,
-      basePath,
-      /<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']stylesheet["'][^>]*\/?>/gi,
-      1,
-      pathOptions,
-    ),
-    ...extractLocalRefs(
-      html,
-      basePath,
-      /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi,
-      1,
-      pathOptions,
-    ),
-  ];
-
-  const scriptRefs = extractLocalRefs(
-    html,
-    basePath,
-    /<script\b([^>]*)src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
-    2,
-    pathOptions,
-  );
-
-  return { styleRefs, scriptRefs };
+  return { doc, styleNodes, scriptNodes };
 }
 
 const BASE_STYLES = `
@@ -342,53 +411,82 @@ html {
 }
 `;
 
-function applyInlinedAssets(
-  rawHtml: string,
+function assembleDocumentBlob(
+  parsed: ParsedAssetRefs,
   baseUrl: string,
-  styleRefs: ExtractedRef[],
-  scriptRefs: ExtractedRef[],
   textByPath: Map<string, string | null>,
-  options: { flipSide?: 'front' | 'back'; lockScroll?: boolean } = {},
+  existingScriptsByPath: Map<string, boolean>,
+  options: {
+    flipSide?: 'front' | 'back';
+    lockScroll?: boolean;
+    useSwScriptUrls?: boolean;
+  } = {},
 ): Blob {
-  let html = injectBaseTag(rawHtml, baseUrl);
+  const { doc, styleNodes, scriptNodes } = parsed;
 
-  for (const style of styleRefs) {
-    const css = textByPath.get(style.path);
+  setDocumentBaseHref(doc, baseUrl);
+
+  for (const { el, path } of styleNodes) {
+    const css = textByPath.get(path);
     if (typeof css === 'string') {
-      html = html.replace(style.fullMatch, () => `<style>\n${css}\n</style>`);
+      const styleEl = doc.createElement('style');
+      const media = el.getAttribute('media');
+      if (media) {
+        styleEl.setAttribute('media', media);
+      }
+      styleEl.textContent = `\n${sanitizeInlineStyle(css)}\n`;
+      el.replaceWith(styleEl);
     }
   }
 
-  for (const script of scriptRefs) {
-    const js = textByPath.get(script.path);
+  for (const { el, path, suffix } of scriptNodes) {
+    if (options.useSwScriptUrls) {
+      if (existingScriptsByPath.get(path)) {
+        el.setAttribute('src', `${buildDataBaseUrl(path, false)}${suffix}`);
+      }
+      continue;
+    }
+
+    const js = textByPath.get(path);
     if (typeof js === 'string') {
-      const isModule = /\btype=["']module["']/i.test(script.extraAttrs ?? '');
-      const openTag = isModule ? '<script type="module">' : '<script>';
-      const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
-      html = html.replace(script.fullMatch, () => `${openTag}\n${safeJs}\n</script>`);
+      const inlineScript = doc.createElement('script');
+      const typeAttr = el.getAttribute('type');
+      if (typeAttr) {
+        inlineScript.setAttribute('type', typeAttr);
+      }
+      if (el.hasAttribute('nomodule')) {
+        inlineScript.setAttribute('nomodule', '');
+      }
+      inlineScript.textContent = `\n${sanitizeInlineScript(js)}\n`;
+      el.replaceWith(inlineScript);
     }
   }
 
   if (options.flipSide) {
-    html = injectFlipScript(html, options.flipSide);
+    const flipScript = doc.createElement('script');
+    flipScript.textContent = `\n${buildFlipTapScriptCode(options.flipSide)}\n`;
+    doc.body.appendChild(flipScript);
   }
+
   if (options.lockScroll !== false) {
-    if (/<\/html>/i.test(html)) {
-      html = html.replace(/<\/html>/i, (match) => `<style>${BASE_STYLES}</style>${match}`);
-    } else {
-      html = `${html}<style>${BASE_STYLES}</style>`;
-    }
+    const dragRelayScript = doc.createElement('script');
+    dragRelayScript.textContent = `\n${buildTouchDragRelayScriptCode()}\n`;
+    doc.body.appendChild(dragRelayScript);
+
+    const lockStyle = doc.createElement('style');
+    lockStyle.textContent = BASE_STYLES;
+    doc.body.appendChild(lockStyle);
   }
-  return new Blob([html], { type: 'text/html;charset=utf-8' });
+
+  return new Blob([serializeHtmlDocument(doc)], { type: 'text/html;charset=utf-8' });
 }
 
-/**
- * Resolves the `<base href>` URL used by card iframes to load media assets (images, audio,
- * fonts, or script-fetched files) without scanning HTML/JS source code.
- * - Native mobile: Capacitor's local file bridge (`Capacitor.convertFileSrc`).
- * - Browser web: `/sw-data.js` Service Worker reading directly from Capacitor's IndexedDB (`Directory.Data`).
- */
-export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
+interface ResolvedBaseInfo {
+  baseUrl: string;
+  useSwScriptUrls: boolean;
+}
+
+async function resolveIframeBaseInfo(root: IframeRoot): Promise<ResolvedBaseInfo> {
   const basePath = normalizeDataRelativePath(root.path);
   const subjectRoot = inferSubjectRoot(basePath, root.subjectRoot);
   const mediaPath = subjectRoot ? `${subjectRoot}/media` : 'media';
@@ -398,18 +496,83 @@ export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
       directory: root.directory,
       path: mediaPath,
     });
-    return ensureTrailingSlash(Capacitor.convertFileSrc(uri.uri));
+    return {
+      baseUrl: ensureTrailingSlash(Capacitor.convertFileSrc(uri.uri)),
+      useSwScriptUrls: false,
+    };
   }
 
-  await ensureDataServiceWorkerReady();
-  return buildDataBaseUrl(mediaPath, true);
+  const swActive = await ensureDataServiceWorkerReady();
+  return {
+    baseUrl: buildDataBaseUrl(mediaPath, true),
+    useSwScriptUrls: swActive && typeof caches !== 'undefined',
+  };
+}
+
+/**
+ * Resolves the `<base href>` URL used by card iframes to load media assets (images, audio,
+ * fonts, or script-fetched files) without scanning HTML/JS source code.
+ * - Native mobile: Capacitor's local file bridge (`Capacitor.convertFileSrc`).
+ * - Browser web: `/sw-data.js` Service Worker reading directly from Capacitor's IndexedDB (`Directory.Data`).
+ */
+export async function resolveIframeBaseUrl(root: IframeRoot): Promise<string> {
+  const info = await resolveIframeBaseInfo(root);
+  return info.baseUrl;
+}
+
+async function loadDocumentAssets(
+  directory: Directory,
+  parsedDocs: ParsedAssetRefs[],
+  useSwScriptUrls: boolean,
+): Promise<{
+  textByPath: Map<string, string | null>;
+  existingScriptsByPath: Map<string, boolean>;
+}> {
+  const uniqueStylePaths = new Set<string>();
+  const uniqueScriptPaths = new Set<string>();
+
+  for (const parsed of parsedDocs) {
+    for (const s of parsed.styleNodes) uniqueStylePaths.add(s.path);
+    for (const s of parsed.scriptNodes) uniqueScriptPaths.add(s.path);
+  }
+
+  const pathsToRead = useSwScriptUrls
+    ? Array.from(uniqueStylePaths)
+    : Array.from(new Set([...uniqueStylePaths, ...uniqueScriptPaths]));
+
+  const [textEntries, scriptExistenceEntries] = await Promise.all([
+    Promise.all(
+      pathsToRead.map(async (path) => {
+        try {
+          const content = await readUtf8File(directory, path);
+          return [path, content] as const;
+        } catch (error) {
+          console.warn(`[iframeLoader] Failed to inline text asset "${path}":`, error);
+          return [path, null] as const;
+        }
+      }),
+    ),
+    useSwScriptUrls
+      ? Promise.all(
+          Array.from(uniqueScriptPaths).map(async (path) => {
+            const exists = await fileExistsInDir(directory, path);
+            return [path, exists] as const;
+          }),
+        )
+      : Promise.resolve([] as Array<readonly [string, boolean]>),
+  ]);
+
+  return {
+    textByPath: new Map<string, string | null>(textEntries),
+    existingScriptsByPath: new Map<string, boolean>(scriptExistenceEntries),
+  };
 }
 
 /**
  * Loads either a single-sided card (`app.html` / `index.html` / `front.html`) or a two-sided
- * flippable card (`front.html` + `back.html`), reading shared local CSS and JS in parallel
- * once (supporting bounded `../` relative paths up to `maxAncestorDepth` within the subject
- * root) and injecting `<base href="...">` pointing to the subject's media folder.
+ * flippable card (`front.html` + `back.html`), resolving local CSS and JS (supporting bounded
+ * `../` relative paths up to `maxAncestorDepth` within the subject root) and injecting
+ * `<base href="...">` pointing to the subject's media folder.
  */
 export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlobs> {
   const basePath = normalizeDataRelativePath(root.path);
@@ -423,59 +586,48 @@ export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlo
     boundaryRoot: subjectRoot,
   };
 
-  const [baseUrl, entries] = await Promise.all([
-    resolveIframeBaseUrl(root),
+  const [baseInfo, entries] = await Promise.all([
+    resolveIframeBaseInfo(root),
     readCardEntryHtmls(root.directory, basePath, subjectRoot),
   ]);
 
   const effectiveDir = entries.resolvedDir;
-  const frontRefs = collectRefs(entries.frontHtml, effectiveDir, pathOptions);
-  const backRefs = entries.backHtml
-    ? collectRefs(entries.backHtml, effectiveDir, pathOptions)
+  const frontParsed = parseHtmlAndCollectRefs(entries.frontHtml, effectiveDir, pathOptions);
+  const backParsed = entries.backHtml
+    ? parseHtmlAndCollectRefs(entries.backHtml, effectiveDir, pathOptions)
     : null;
 
-  const uniqueTextPaths = Array.from(
-    new Set([
-      ...frontRefs.styleRefs.map((s) => s.path),
-      ...frontRefs.scriptRefs.map((s) => s.path),
-      ...(backRefs ? backRefs.styleRefs.map((s) => s.path) : []),
-      ...(backRefs ? backRefs.scriptRefs.map((s) => s.path) : []),
-    ]),
+  const { textByPath, existingScriptsByPath } = await loadDocumentAssets(
+    root.directory,
+    backParsed ? [frontParsed, backParsed] : [frontParsed],
+    baseInfo.useSwScriptUrls,
   );
 
-  const textEntries = await Promise.all(
-    uniqueTextPaths.map(async (path) => {
-      try {
-        const content = await readUtf8File(root.directory, path);
-        return [path, content] as const;
-      } catch (error) {
-        console.warn(`[iframeLoader] Failed to inline text asset "${path}":`, error);
-        return [path, null] as const;
-      }
-    }),
-  );
-
-  const textByPath = new Map<string, string | null>(textEntries);
-
-  const isFlip = entries.mode === 'flip' && entries.backHtml !== null && backRefs !== null;
-  const front = applyInlinedAssets(
-    entries.frontHtml,
-    baseUrl,
-    frontRefs.styleRefs,
-    frontRefs.scriptRefs,
+  const isFlip = entries.mode === 'flip' && backParsed !== null;
+  const front = assembleDocumentBlob(
+    frontParsed,
+    baseInfo.baseUrl,
     textByPath,
-    { flipSide: isFlip ? 'front' : undefined, lockScroll: true },
+    existingScriptsByPath,
+    {
+      flipSide: isFlip ? 'front' : undefined,
+      lockScroll: true,
+      useSwScriptUrls: baseInfo.useSwScriptUrls,
+    },
   );
 
   const back =
-    isFlip && entries.backHtml && backRefs
-      ? applyInlinedAssets(
-          entries.backHtml,
-          baseUrl,
-          backRefs.styleRefs,
-          backRefs.scriptRefs,
+    isFlip && backParsed
+      ? assembleDocumentBlob(
+          backParsed,
+          baseInfo.baseUrl,
           textByPath,
-          { flipSide: 'back', lockScroll: true },
+          existingScriptsByPath,
+          {
+            flipSide: 'back',
+            lockScroll: true,
+            useSwScriptUrls: baseInfo.useSwScriptUrls,
+          },
         )
       : null;
 
@@ -487,6 +639,7 @@ export async function generateCardBlobs(root: IframeRoot): Promise<LoadedCardBlo
 }
 
 const WEBAPP_ENTRY_CANDIDATES = ['index.html', 'app.html', 'front.html'] as const;
+const SETTINGS_DIR_CANDIDATES = ['settings', 'dashboard'] as const;
 
 async function readWebappEntryHtml(
   directory: Directory,
@@ -507,24 +660,14 @@ async function readWebappEntryHtml(
   }
 }
 
-/**
- * Checks whether a deck root contains a `/settings` webapp (`index.html`, `app.html`, or `front.html`).
- */
-export async function hasDeckSettingsApp(
-  subjectRoot: string,
-  directory: Directory = Directory.Data,
-): Promise<boolean> {
-  const cleanRoot = normalizeDataRelativePath(subjectRoot);
-  if (!cleanRoot) return false;
-
-  const settingsDir = `${cleanRoot}/settings`;
+async function dirHasWebappEntry(directory: Directory, dirPath: string): Promise<boolean> {
   try {
-    const listing = await Filesystem.readdir({ directory, path: settingsDir });
+    const listing = await Filesystem.readdir({ directory, path: dirPath });
     const names = new Set(listing.files.map((entry) => entry.name));
     return WEBAPP_ENTRY_CANDIDATES.some((candidate) => names.has(candidate));
   } catch {
     for (const candidate of WEBAPP_ENTRY_CANDIDATES) {
-      const found = await tryReadUtf8File(directory, `${settingsDir}/${candidate}`);
+      const found = await tryReadUtf8File(directory, `${dirPath}/${candidate}`);
       if (found !== null) return true;
     }
     return false;
@@ -532,7 +675,37 @@ export async function hasDeckSettingsApp(
 }
 
 /**
- * Generates an inlined HTML `Blob` for a standalone deck webapp (such as `/settings`),
+ * Resolves the deck's settings/dashboard webapp folder (`<root>/settings` or `<root>/dashboard`),
+ * returning the full relative directory path if an entry HTML exists, or `null`.
+ */
+export async function resolveDeckSettingsDir(
+  subjectRoot: string,
+  directory: Directory = Directory.Data,
+): Promise<string | null> {
+  const cleanRoot = normalizeDataRelativePath(subjectRoot);
+  if (!cleanRoot) return null;
+
+  for (const folder of SETTINGS_DIR_CANDIDATES) {
+    const candidateDir = `${cleanRoot}/${folder}`;
+    if (await dirHasWebappEntry(directory, candidateDir)) {
+      return candidateDir;
+    }
+  }
+  return null;
+}
+
+/**
+ * Checks whether a deck root contains a `/settings` or `/dashboard` webapp (`index.html`, `app.html`, or `front.html`).
+ */
+export async function hasDeckSettingsApp(
+  subjectRoot: string,
+  directory: Directory = Directory.Data,
+): Promise<boolean> {
+  return (await resolveDeckSettingsDir(subjectRoot, directory)) !== null;
+}
+
+/**
+ * Generates an assembled HTML `Blob` for a standalone deck webapp (such as `/settings`),
  * preserving natural document scrolling and exposing `<base href>` to the subject's media folder.
  */
 export async function generateWebappBlob(root: IframeRoot): Promise<Blob> {
@@ -547,8 +720,8 @@ export async function generateWebappBlob(root: IframeRoot): Promise<Blob> {
     boundaryRoot: subjectRoot,
   };
 
-  const [baseUrl, rawHtml] = await Promise.all([
-    resolveIframeBaseUrl(root),
+  const [baseInfo, rawHtml] = await Promise.all([
+    resolveIframeBaseInfo(root),
     readWebappEntryHtml(root.directory, basePath),
   ]);
 
@@ -556,26 +729,16 @@ export async function generateWebappBlob(root: IframeRoot): Promise<Blob> {
     throw new Error(`No index.html, app.html, or front.html found in "${basePath}".`);
   }
 
-  const refs = collectRefs(rawHtml, basePath, pathOptions);
-  const uniqueTextPaths = Array.from(
-    new Set([...refs.styleRefs.map((s) => s.path), ...refs.scriptRefs.map((s) => s.path)]),
+  const parsed = parseHtmlAndCollectRefs(rawHtml, basePath, pathOptions);
+  const { textByPath, existingScriptsByPath } = await loadDocumentAssets(
+    root.directory,
+    [parsed],
+    baseInfo.useSwScriptUrls,
   );
 
-  const textEntries = await Promise.all(
-    uniqueTextPaths.map(async (path) => {
-      try {
-        const content = await readUtf8File(root.directory, path);
-        return [path, content] as const;
-      } catch (error) {
-        console.warn(`[iframeLoader] Failed to inline webapp asset "${path}":`, error);
-        return [path, null] as const;
-      }
-    }),
-  );
-
-  const textByPath = new Map<string, string | null>(textEntries);
-  return applyInlinedAssets(rawHtml, baseUrl, refs.styleRefs, refs.scriptRefs, textByPath, {
+  return assembleDocumentBlob(parsed, baseInfo.baseUrl, textByPath, existingScriptsByPath, {
     lockScroll: false,
+    useSwScriptUrls: baseInfo.useSwScriptUrls,
   });
 }
 
