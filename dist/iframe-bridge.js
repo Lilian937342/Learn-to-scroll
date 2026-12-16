@@ -148,6 +148,12 @@ export function createCardBridge(options = {}) {
         }
     };
     window.addEventListener('message', handleMessage);
+    try {
+        window.parent?.postMessage({ action: 'bridgeReady', payload: { bridge: 'card' } }, '*');
+    }
+    catch {
+        // Ignore cross-origin / standalone window errors
+    }
     const requestHost = async (action, payload = {}, timeoutMs = defaultTimeout) => {
         if (!cardId) {
             await ready;
@@ -480,6 +486,12 @@ export function createSettingsBridge(options = {}) {
         }
     };
     window.addEventListener('message', handleMessage);
+    try {
+        window.parent?.postMessage({ action: 'bridgeReady', payload: { bridge: 'settings' } }, '*');
+    }
+    catch {
+        // Ignore cross-origin / standalone window errors
+    }
     const requestHost = async (action, payload = {}, timeoutMs = defaultTimeout) => {
         if (!isReady) {
             await ready;

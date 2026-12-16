@@ -2,13 +2,15 @@
  * Quadsort Deck SDK — Interactive Dev Workbench UI (`dev-ui.ts`)
  *
  * Self-contained 3-tab developer workbench served at `/` by `quadsort-deck dev`:
- *  1. Cards      — Live iframe host for `models/**` with 3D flip, drag-out physics,
- *                  side-by-side face inspection, and per-model mock payload editing.
- *  2. Dashboard  — Live iframe host for `settings/` with persisted state & mock SQL.
+ *  1. Cards        — Live iframe host for `models/**` fed either directly from the
+ *                    deck's real `algorithm.ts` Web Worker + SQLite DB OR from
+ *                    editable per-model Test Data JSON, with 3D flip, drag-out
+ *                    physics, side-by-side inspection, and live review execution.
+ *  2. Dashboard    — Live iframe host for `settings/` backed by real SQLite or Mock SQL.
  *  3. Host & Theme — Live shared stylesheet editor (presets, 12 tokens, radius, CSS)
- *                    and configurable bridge mock parameters (volume, haptics, latency,
- *                    deck state, card payloads, SQL mock rules, viewport).
- * Plus a docked real-time Bridge Event Console alongside the iframes.
+ *                    and configurable host/bridge parameters (volume, haptics, SQL
+ *                    backend, queue limit, latency, deck state, SQL mock rules, viewport).
+ * Plus a docked real-time Bridge Event Console (Cards, Dashboard, Worker, Errors).
  */
 import { SHARED_THEME_PRESETS } from './theme.js';
 function safeJsonForHtml(value) {
@@ -148,9 +150,7 @@ export function renderWorkbenchHtml() {
       transition: background-color 140ms ease, color 140ms ease;
     }
 
-    .wb-tab:hover {
-      color: var(--wb-text);
-    }
+    .wb-tab:hover { color: var(--wb-text); }
 
     .wb-tab[aria-selected="true"] {
       background: var(--wb-surface);
@@ -181,8 +181,8 @@ export function renderWorkbenchHtml() {
       align-items: center;
       justify-content: center;
       gap: 6px;
-      height: 34px;
-      padding: 0 12px;
+      height: 32px;
+      padding: 0 11px;
       border-radius: var(--wb-radius-sm);
       border: 1px solid var(--wb-border);
       background: var(--wb-surface);
@@ -229,13 +229,13 @@ export function renderWorkbenchHtml() {
     }
 
     .wb-select, .wb-input {
-      height: 34px;
-      padding: 0 10px;
+      height: 32px;
+      padding: 0 9px;
       border-radius: var(--wb-radius-sm);
       border: 1px solid var(--wb-border);
       background: var(--wb-surface);
       color: var(--wb-text);
-      font-size: 13px;
+      font-size: 12.5px;
     }
 
     .wb-textarea {
@@ -271,6 +271,11 @@ export function renderWorkbenchHtml() {
       font-weight: 500;
       cursor: pointer;
       white-space: nowrap;
+    }
+
+    .wb-segmented button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
     }
 
     .wb-segmented button[data-active="true"] {
@@ -314,9 +319,21 @@ export function renderWorkbenchHtml() {
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 10px;
-      padding: 10px 20px;
+      gap: 8px 12px;
+      padding: 9px 18px;
       background: var(--wb-surface);
+      border-bottom: 1px solid var(--wb-border);
+      flex-shrink: 0;
+    }
+
+    .wb-algobar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      padding: 7px 18px;
+      background: var(--wb-surface-subtle);
       border-bottom: 1px solid var(--wb-border);
       flex-shrink: 0;
     }
@@ -337,6 +354,23 @@ export function renderWorkbenchHtml() {
       white-space: nowrap;
     }
 
+    .wb-error-banner {
+      padding: 8px 18px;
+      background: #FEF2F2;
+      border-bottom: 1px solid #FECACA;
+      color: var(--wb-red);
+      font-family: var(--wb-font-mono);
+      font-size: 12px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .wb-error-banner[data-visible="true"] {
+      display: flex;
+    }
+
     /* Card Stage */
     .wb-card-stage {
       flex: 1;
@@ -346,8 +380,8 @@ export function renderWorkbenchHtml() {
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 24px;
-      gap: 18px;
+      padding: 22px;
+      gap: 16px;
       position: relative;
       background:
         radial-gradient(circle at 1px 1px, rgba(15, 23, 42, 0.07) 1px, transparent 0);
@@ -372,9 +406,7 @@ export function renderWorkbenchHtml() {
       white-space: nowrap;
     }
 
-    .wb-stage-notice[data-visible="true"] {
-      opacity: 1;
-    }
+    .wb-stage-notice[data-visible="true"] { opacity: 1; }
 
     .wb-card-perspective {
       perspective: 1400px;
@@ -436,9 +468,7 @@ export function renderWorkbenchHtml() {
       flex-direction: column;
     }
 
-    .wb-card-face-back {
-      transform: rotateY(180deg);
-    }
+    .wb-card-face-back { transform: rotateY(180deg); }
 
     .wb-card-grip {
       height: 18px;
@@ -468,9 +498,7 @@ export function renderWorkbenchHtml() {
       background: transparent;
     }
 
-    .wb-card-drag-layer.is-dragging .wb-card-iframe {
-      pointer-events: none;
-    }
+    .wb-card-drag-layer.is-dragging .wb-card-iframe { pointer-events: none; }
 
     /* Side-by-side mode */
     .wb-side-by-side {
@@ -540,16 +568,14 @@ export function renderWorkbenchHtml() {
     .wb-payload-drawer {
       border-top: 1px solid var(--wb-border);
       background: var(--wb-surface);
-      padding: 12px 20px;
+      padding: 12px 18px;
       display: none;
       flex-direction: column;
       gap: 10px;
       flex-shrink: 0;
     }
 
-    .wb-payload-drawer[data-open="true"] {
-      display: flex;
-    }
+    .wb-payload-drawer[data-open="true"] { display: flex; }
 
     .wb-payload-grid {
       display: grid;
@@ -710,10 +736,7 @@ export function renderWorkbenchHtml() {
       background: var(--wb-surface-subtle);
     }
 
-    .wb-preset-swatches {
-      display: flex;
-      gap: 4px;
-    }
+    .wb-preset-swatches { display: flex; gap: 4px; }
 
     .wb-preset-swatch {
       width: 14px;
@@ -722,10 +745,7 @@ export function renderWorkbenchHtml() {
       border: 1px solid rgba(15, 23, 42, 0.14);
     }
 
-    .wb-preset-label {
-      font-size: 12.5px;
-      font-weight: 600;
-    }
+    .wb-preset-label { font-size: 12.5px; font-weight: 600; }
 
     .wb-token-grid {
       display: grid;
@@ -785,10 +805,7 @@ export function renderWorkbenchHtml() {
       gap: 12px;
     }
 
-    .wb-range {
-      flex: 1;
-      accent-color: var(--wb-accent);
-    }
+    .wb-range { flex: 1; accent-color: var(--wb-accent); }
 
     .wb-inline-fields {
       display: grid;
@@ -796,12 +813,7 @@ export function renderWorkbenchHtml() {
       gap: 12px;
     }
 
-    .wb-divider {
-      height: 1px;
-      background: var(--wb-border);
-      border: 0;
-      margin: 0;
-    }
+    .wb-divider { height: 1px; background: var(--wb-border); border: 0; margin: 0; }
 
     /* Docked Bridge Event Console */
     .wb-console {
@@ -814,15 +826,10 @@ export function renderWorkbenchHtml() {
       min-height: 0;
     }
 
-    .wb-console[data-hidden="true"] {
-      display: none;
-    }
+    .wb-console[data-hidden="true"] { display: none; }
 
     @media (max-width: 960px) {
-      .wb-console {
-        width: 320px;
-        flex-basis: 320px;
-      }
+      .wb-console { width: 320px; flex-basis: 320px; }
     }
 
     .wb-console-head {
@@ -882,9 +889,7 @@ export function renderWorkbenchHtml() {
       flex-shrink: 0;
     }
 
-    .wb-console-composer[data-open="true"] {
-      display: flex;
-    }
+    .wb-console-composer[data-open="true"] { display: flex; }
 
     .wb-console-list {
       flex: 1;
@@ -903,33 +908,19 @@ export function renderWorkbenchHtml() {
       font-size: 12.5px;
     }
 
-    .wb-event-row {
-      border-bottom: 1px solid var(--wb-border);
-      cursor: pointer;
-    }
-
-    .wb-event-row:hover {
-      background: var(--wb-bg);
-    }
+    .wb-event-row { border-bottom: 1px solid var(--wb-border); cursor: pointer; }
+    .wb-event-row:hover { background: var(--wb-bg); }
 
     .wb-event-summary {
       display: grid;
-      grid-template-columns: 74px 32px 58px 1fr;
+      grid-template-columns: 74px 32px 66px 1fr;
       gap: 6px;
       align-items: baseline;
       padding: 7px 14px;
     }
 
-    .wb-ev-time {
-      color: var(--wb-text-muted);
-      font-size: 11px;
-    }
-
-    .wb-ev-dir {
-      font-weight: 600;
-      font-size: 10.5px;
-    }
-
+    .wb-ev-time { color: var(--wb-text-muted); font-size: 11px; }
+    .wb-ev-dir { font-weight: 600; font-size: 10.5px; }
     .wb-ev-dir[data-dir="IN"] { color: var(--wb-blue); }
     .wb-ev-dir[data-dir="OUT"] { color: var(--wb-green); }
     .wb-ev-dir[data-dir="RES"] { color: var(--wb-text-muted); }
@@ -972,9 +963,7 @@ export function renderWorkbenchHtml() {
       color: var(--wb-text);
     }
 
-    .wb-event-row[data-expanded="true"] .wb-event-detail {
-      display: block;
-    }
+    .wb-event-row[data-expanded="true"] .wb-event-detail { display: block; }
 
     .wb-toggle-row {
       display: flex;
@@ -984,15 +973,8 @@ export function renderWorkbenchHtml() {
       padding: 6px 0;
     }
 
-    .wb-toggle-label {
-      font-size: 13px;
-      font-weight: 500;
-    }
-
-    .wb-toggle-desc {
-      font-size: 12px;
-      color: var(--wb-text-muted);
-    }
+    .wb-toggle-label { font-size: 13px; font-weight: 500; }
+    .wb-toggle-desc { font-size: 12px; color: var(--wb-text-muted); }
   </style>
 </head>
 <body>
@@ -1019,7 +1001,7 @@ export function renderWorkbenchHtml() {
         <button id="topMuteBtn" class="wb-btn" type="button" title="Toggle host mute state (pushes volume event)">
           Sound: On
         </button>
-        <button id="topReloadBtn" class="wb-btn" type="button" title="Reload mounted iframe(s)">
+        <button id="topReloadBtn" class="wb-btn" type="button" title="Reload active view">
           Reload
         </button>
       </div>
@@ -1031,6 +1013,10 @@ export function renderWorkbenchHtml() {
         <section id="tabPanelCards" class="wb-panel-view" data-active="true">
           <div class="wb-subbar">
             <div class="wb-subbar-group">
+              <div id="cardSourceSwitch" class="wb-segmented" aria-label="Card data source">
+                <button type="button" data-source-mode="algorithm" data-active="true">Algorithm</button>
+                <button type="button" data-source-mode="mock" data-active="false">Test Data</button>
+              </div>
               <select id="modelSelect" class="wb-select" aria-label="Select card model"></select>
               <span id="modelModeText" class="wb-meta-line"></span>
             </div>
@@ -1039,17 +1025,38 @@ export function renderWorkbenchHtml() {
                 <button type="button" data-view-mode="interactive" data-active="true">3D Card</button>
                 <button type="button" data-view-mode="split" data-active="false">Front + Back</button>
               </div>
-              <button id="flipCardBtn" class="wb-btn" type="button" disabled>Flip Card</button>
+              <button id="flipCardBtn" class="wb-btn" type="button" disabled>Flip</button>
               <button id="pushCardStateBtn" class="wb-btn" type="button">Push State</button>
-              <button id="togglePayloadDrawerBtn" class="wb-btn" type="button">Card Payload</button>
+              <button id="togglePayloadDrawerBtn" class="wb-btn" type="button">Card JSON</button>
             </div>
+          </div>
+
+          <!-- Algorithm Queue Subbar (visible in Algorithm mode) -->
+          <div id="algoBar" class="wb-algobar" style="display:none">
+            <div class="wb-subbar-group">
+              <button id="prevQueueCardBtn" class="wb-btn" type="button" disabled>Prev</button>
+              <select id="queueCardSelect" class="wb-select" aria-label="Queued card" style="max-width:260px;"></select>
+              <button id="nextQueueCardBtn" class="wb-btn" type="button" disabled>Next</button>
+              <span id="algoStatusText" class="wb-meta-line"></span>
+            </div>
+            <div class="wb-subbar-group">
+              <button id="fetchQueueBtn" class="wb-btn" type="button">Fetch Queue</button>
+              <button id="checkUrgencyBtn" class="wb-btn" type="button">Urgency</button>
+              <button id="copyToTestDataBtn" class="wb-btn" type="button" title="Copy current algorithm card payload into Test Data for this model">Save to Test Data</button>
+              <button id="restartWorkerBtn" class="wb-btn" type="button">Restart Worker</button>
+            </div>
+          </div>
+
+          <div id="algoErrorBanner" class="wb-error-banner" data-visible="false">
+            <span id="algoErrorText"></span>
+            <button id="switchToTestDataBtn" class="wb-btn" type="button" style="height:26px;font-size:11.5px;">Switch to Test Data</button>
           </div>
 
           <div id="cardStage" class="wb-card-stage">
             <div id="stageNotice" class="wb-stage-notice" data-visible="false"></div>
             <div id="cardStageContent"></div>
             <div id="cardRatingBar" class="wb-rating-bar" style="display:none">
-              <span class="wb-meta-line">Simulate swipe:</span>
+              <span id="ratingBarLabel" class="wb-meta-line">Rate card:</span>
               <button class="wb-rate-btn" type="button" data-rating="1">1 · Again (Left)</button>
               <button class="wb-rate-btn" type="button" data-rating="2">2 · Hard (Down)</button>
               <button class="wb-rate-btn" type="button" data-rating="3">3 · Good (Right)</button>
@@ -1059,7 +1066,7 @@ export function renderWorkbenchHtml() {
 
           <div id="cardPayloadDrawer" class="wb-payload-drawer" data-open="false">
             <div class="wb-row-between">
-              <span style="font-weight:600;font-size:13px;">Mock Card Payload for <span id="payloadModelLabel" class="wb-meta-line"></span></span>
+              <span style="font-weight:600;font-size:13px;">Card Payload · <span id="payloadModelLabel" class="wb-meta-line"></span></span>
               <div class="wb-subbar-group">
                 <span id="cardPayloadError" class="wb-error-text"></span>
                 <button id="applyCardPayloadBtn" class="wb-btn wb-btn-primary" type="button">Apply &amp; Push State</button>
@@ -1069,7 +1076,7 @@ export function renderWorkbenchHtml() {
               <div>
                 <div class="wb-field-label">
                   <span>card.data (JSON)</span>
-                  <span class="wb-field-hint">Content passed to card iframe</span>
+                  <span class="wb-field-hint">Passed to front &amp; back iframes</span>
                 </div>
                 <textarea id="quickCardDataInput" class="wb-textarea" rows="5"></textarea>
               </div>
@@ -1146,16 +1153,30 @@ export function renderWorkbenchHtml() {
               <div class="wb-section">
                 <div class="wb-section-head">
                   <div>
-                    <h2 class="wb-section-title">Bridge Mocks &amp; Host Parameters</h2>
-                    <p class="wb-section-sub">Configure simulated Quadsort host behavior for cards and dashboard.</p>
+                    <h2 class="wb-section-title">Host Runtime &amp; Bridge Mocks</h2>
+                    <p class="wb-section-sub">Control SQLite execution, algorithm queue, volume, haptics, and mocks.</p>
                   </div>
                   <button id="resetMocksBtn" class="wb-btn" type="button">Reset All</button>
                 </div>
 
                 <div class="wb-toggle-row">
                   <div>
+                    <div class="wb-toggle-label">SQL Backend (Algorithm &amp; Dashboard)</div>
+                    <div id="sqlBackendDesc" class="wb-toggle-desc">Checking deck SQLite database…</div>
+                  </div>
+                  <div class="wb-subbar-group">
+                    <div id="sqlModeSwitch" class="wb-segmented">
+                      <button type="button" data-sql-mode="sqlite" data-active="true">Real SQLite</button>
+                      <button type="button" data-sql-mode="mock" data-active="false">Mock Rules</button>
+                    </div>
+                    <button id="resetSqliteBtn" class="wb-btn" type="button" title="Discard temporary DB edits and reload source .sqlite">Reset DB</button>
+                  </div>
+                </div>
+
+                <div class="wb-toggle-row">
+                  <div>
                     <div class="wb-toggle-label">Host Audio Mute State</div>
-                    <div class="wb-toggle-desc">Emits volume transition events when toggled</div>
+                    <div class="wb-toggle-desc">Emits volume transition events to worker &amp; iframes</div>
                   </div>
                   <button id="settingsMuteBtn" class="wb-btn" type="button">Sound: On</button>
                 </div>
@@ -1181,11 +1202,22 @@ export function renderWorkbenchHtml() {
                   </div>
                   <div>
                     <div class="wb-field-label">
+                      <span>Algorithm Queue Limit</span>
+                      <span id="queueLimitText" class="wb-meta-line">5</span>
+                    </div>
+                    <input id="queueLimitInput" class="wb-input" type="number" min="1" max="50" step="1" value="5" style="width:100%" />
+                  </div>
+                </div>
+
+                <div class="wb-inline-fields">
+                  <div>
+                    <div class="wb-field-label">
                       <span>Simulated RPC Latency</span>
                       <span id="latencyValueText" class="wb-meta-line">0ms</span>
                     </div>
                     <input id="latencyInput" class="wb-input" type="number" min="0" max="2000" step="25" value="0" style="width:100%" />
                   </div>
+                  <div></div>
                 </div>
 
                 <div id="customViewportRow" class="wb-inline-fields" style="display:none">
@@ -1209,7 +1241,7 @@ export function renderWorkbenchHtml() {
                   <textarea id="deckStateInput" class="wb-textarea" rows="5"></textarea>
                   <div class="wb-row-between" style="margin-top:6px;">
                     <span id="deckStateError" class="wb-error-text"></span>
-                    <button id="applyDeckStateBtn" class="wb-btn wb-btn-primary" type="button">Save &amp; Push to Dashboard</button>
+                    <button id="applyDeckStateBtn" class="wb-btn wb-btn-primary" type="button">Save &amp; Push State</button>
                   </div>
                 </div>
 
@@ -1217,10 +1249,10 @@ export function renderWorkbenchHtml() {
 
                 <div>
                   <div class="wb-field-label">
-                    <span>Mock SQL Responder Rules (for settings.sql.*)</span>
+                    <span>Mock SQL Responder Rules (used in Mock Rules mode)</span>
                     <span class="wb-field-hint">Array of { match, method?, rows?, error? }</span>
                   </div>
-                  <textarea id="sqlRulesInput" class="wb-textarea" rows="7"></textarea>
+                  <textarea id="sqlRulesInput" class="wb-textarea" rows="6"></textarea>
                   <div class="wb-row-between" style="margin-top:6px;">
                     <span id="sqlRulesError" class="wb-error-text"></span>
                     <button id="applySqlRulesBtn" class="wb-btn" type="button">Apply SQL Rules</button>
@@ -1250,8 +1282,9 @@ export function renderWorkbenchHtml() {
           <div id="consoleChannelTabs" class="wb-segmented" style="width:100%;justify-content:space-between;">
             <button type="button" data-channel="all" data-active="true" style="flex:1">All</button>
             <button type="button" data-channel="card" data-active="false" style="flex:1">Card</button>
-            <button type="button" data-channel="settings" data-active="false" style="flex:1">Dashboard</button>
-            <button type="button" data-channel="err" data-active="false" style="flex:1">Errors</button>
+            <button type="button" data-channel="worker" data-active="false" style="flex:1">Worker</button>
+            <button type="button" data-channel="settings" data-active="false" style="flex:1">Dash</button>
+            <button type="button" data-channel="err" data-active="false" style="flex:1">Err</button>
           </div>
         </div>
 
@@ -1273,7 +1306,7 @@ export function renderWorkbenchHtml() {
         </div>
 
         <div id="consoleList" class="wb-console-list">
-          <div class="wb-console-empty">Bridge messages between host and iframes will appear here in real time.</div>
+          <div class="wb-console-empty">Bridge messages between host, algorithm worker, and iframes will appear here.</div>
         </div>
       </aside>
     </div>
@@ -1328,6 +1361,7 @@ export function renderWorkbenchHtml() {
       let manifest = null;
       let storageKey = 'quadsort_dev_state_default';
       let activeTab = 'cards';
+      let cardSourceMode = 'algorithm'; // 'algorithm' | 'mock'
       let selectedModelPath = null;
       let cardViewMode = 'interactive'; // 'interactive' | 'split'
       let cardIdCounter = 1;
@@ -1338,9 +1372,21 @@ export function renderWorkbenchHtml() {
       let cardEndState = {};
       let cardSummary = '';
 
+      // Live Algorithm Worker state
+      let algoWorker = null;
+      let algoBridgeId = 'dev-worker-1';
+      let algoPendingRpcs = new Map();
+      let algoQueue = [];
+      let algoQueueIndex = 0;
+      let algoLastUrgency = null;
+      let algoError = null;
+      let algoLoading = false;
+
       let hostConfig = {
         muted: false,
         hapticsEnabled: true,
+        sqlMode: 'sqlite', // 'sqlite' | 'mock'
+        queueLimit: 5,
         rpcLatencyMs: 0,
         cardWidth: 390,
         cardHeight: 620,
@@ -1354,20 +1400,11 @@ export function renderWorkbenchHtml() {
         sqlRules: DEFAULT_SQL_RULES
       };
 
-      // Mounted iframe registry
-      const mountedFrames = {
-        front: null,
-        back: null,
-        settings: null
-      };
-
-      // Console log state
+      const mountedFrames = { front: null, back: null, settings: null };
       const eventLogs = [];
       let consoleFilterChannel = 'all';
       let consoleFilterQuery = '';
       let noticeTimer = null;
-
-      // Active pointer drag state
       let dragSession = null;
 
       // DOM refs
@@ -1375,14 +1412,28 @@ export function renderWorkbenchHtml() {
       const tabCardsCount = document.getElementById('tabCardsCount');
       const topMuteBtn = document.getElementById('topMuteBtn');
       const topReloadBtn = document.getElementById('topReloadBtn');
+      const cardSourceSwitch = document.getElementById('cardSourceSwitch');
       const modelSelect = document.getElementById('modelSelect');
       const modelModeText = document.getElementById('modelModeText');
       const viewModeSwitch = document.getElementById('viewModeSwitch');
       const flipCardBtn = document.getElementById('flipCardBtn');
       const pushCardStateBtn = document.getElementById('pushCardStateBtn');
       const togglePayloadDrawerBtn = document.getElementById('togglePayloadDrawerBtn');
+      const algoBar = document.getElementById('algoBar');
+      const prevQueueCardBtn = document.getElementById('prevQueueCardBtn');
+      const queueCardSelect = document.getElementById('queueCardSelect');
+      const nextQueueCardBtn = document.getElementById('nextQueueCardBtn');
+      const algoStatusText = document.getElementById('algoStatusText');
+      const fetchQueueBtn = document.getElementById('fetchQueueBtn');
+      const checkUrgencyBtn = document.getElementById('checkUrgencyBtn');
+      const copyToTestDataBtn = document.getElementById('copyToTestDataBtn');
+      const restartWorkerBtn = document.getElementById('restartWorkerBtn');
+      const algoErrorBanner = document.getElementById('algoErrorBanner');
+      const algoErrorText = document.getElementById('algoErrorText');
+      const switchToTestDataBtn = document.getElementById('switchToTestDataBtn');
       const cardStageContent = document.getElementById('cardStageContent');
       const cardRatingBar = document.getElementById('cardRatingBar');
+      const ratingBarLabel = document.getElementById('ratingBarLabel');
       const stageNotice = document.getElementById('stageNotice');
       const cardPayloadDrawer = document.getElementById('cardPayloadDrawer');
       const payloadModelLabel = document.getElementById('payloadModelLabel');
@@ -1417,12 +1468,17 @@ export function renderWorkbenchHtml() {
       const customCssInput = document.getElementById('customCssInput');
       const resetThemeBtn = document.getElementById('resetThemeBtn');
       const resetMocksBtn = document.getElementById('resetMocksBtn');
+      const sqlModeSwitch = document.getElementById('sqlModeSwitch');
+      const sqlBackendDesc = document.getElementById('sqlBackendDesc');
+      const resetSqliteBtn = document.getElementById('resetSqliteBtn');
       const settingsMuteBtn = document.getElementById('settingsMuteBtn');
       const settingsHapticsBtn = document.getElementById('settingsHapticsBtn');
       const viewportPresetSelect = document.getElementById('viewportPresetSelect');
       const customViewportRow = document.getElementById('customViewportRow');
       const cardWidthInput = document.getElementById('cardWidthInput');
       const cardHeightInput = document.getElementById('cardHeightInput');
+      const queueLimitInput = document.getElementById('queueLimitInput');
+      const queueLimitText = document.getElementById('queueLimitText');
       const latencyInput = document.getElementById('latencyInput');
       const latencyValueText = document.getElementById('latencyValueText');
       const deckStateInput = document.getElementById('deckStateInput');
@@ -1505,16 +1561,17 @@ export function renderWorkbenchHtml() {
         if (noticeTimer) clearTimeout(noticeTimer);
         noticeTimer = setTimeout(() => {
           stageNotice.setAttribute('data-visible', 'false');
-        }, 1800);
+        }, 1900);
       }
 
       function formatTime(ts) {
         const d = new Date(ts);
-        const hh = String(d.getHours()).padStart(2, '0');
-        const mm = String(d.getMinutes()).padStart(2, '0');
-        const ss = String(d.getSeconds()).padStart(2, '0');
-        const ms = String(d.getMilliseconds()).padStart(3, '0');
-        return hh + ':' + mm + ':' + ss + '.' + ms;
+        return (
+          String(d.getHours()).padStart(2, '0') + ':' +
+          String(d.getMinutes()).padStart(2, '0') + ':' +
+          String(d.getSeconds()).padStart(2, '0') + '.' +
+          String(d.getMilliseconds()).padStart(3, '0')
+        );
       }
 
       function compactPreview(payload) {
@@ -1527,18 +1584,30 @@ export function renderWorkbenchHtml() {
         }
       }
 
+      function safePrettyJson(val) {
+        try { return JSON.stringify(val, null, 2); } catch { return String(val); }
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
       function logBridgeEvent(entry) {
         const record = {
           id: 'ev-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
           ts: Date.now(),
-          dir: entry.dir, // 'IN' | 'OUT' | 'RES' | 'ERR'
-          channel: entry.channel, // 'card' | 'settings' | 'host'
+          dir: entry.dir,
+          channel: entry.channel, // 'card' | 'settings' | 'worker' | 'host'
           source: entry.source,
           action: entry.action,
           payload: entry.payload
         };
         eventLogs.unshift(record);
-        if (eventLogs.length > 300) eventLogs.length = 300;
+        if (eventLogs.length > 400) eventLogs.length = 400;
         renderConsole();
       }
 
@@ -1546,6 +1615,7 @@ export function renderWorkbenchHtml() {
         const q = consoleFilterQuery.trim().toLowerCase();
         const filtered = eventLogs.filter((ev) => {
           if (consoleFilterChannel === 'card' && ev.channel !== 'card') return false;
+          if (consoleFilterChannel === 'worker' && ev.channel !== 'worker') return false;
           if (consoleFilterChannel === 'settings' && ev.channel !== 'settings') return false;
           if (consoleFilterChannel === 'err' && ev.dir !== 'ERR') return false;
           if (!q) return true;
@@ -1562,7 +1632,7 @@ export function renderWorkbenchHtml() {
           return;
         }
 
-        const html = filtered.map((ev) => {
+        consoleList.innerHTML = filtered.map((ev) => {
           const detailJson = escapeHtml(safePrettyJson(ev.payload));
           const preview = escapeHtml(compactPreview(ev.payload));
           return (
@@ -1577,31 +1647,10 @@ export function renderWorkbenchHtml() {
             '</div>'
           );
         }).join('');
-        consoleList.innerHTML = html;
-      }
-
-      function safePrettyJson(val) {
-        try {
-          return JSON.stringify(val, null, 2);
-        } catch {
-          return String(val);
-        }
-      }
-
-      function escapeHtml(str) {
-        return String(str)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
       }
 
       function persistConfig() {
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(hostConfig));
-        } catch {
-          // Ignore storage quota issues
-        }
+        try { localStorage.setItem(storageKey, JSON.stringify(hostConfig)); } catch {}
       }
 
       function hydrateConfig(baseState) {
@@ -1621,23 +1670,341 @@ export function renderWorkbenchHtml() {
               if (!hostConfig.deckState || typeof hostConfig.deckState !== 'object' || Object.keys(hostConfig.deckState).length === 0) {
                 hostConfig.deckState = Object.assign({}, baseState || {});
               }
-              if (!Array.isArray(hostConfig.sqlRules)) {
-                hostConfig.sqlRules = DEFAULT_SQL_RULES;
-              }
+              if (!Array.isArray(hostConfig.sqlRules)) hostConfig.sqlRules = DEFAULT_SQL_RULES;
               if (!hostConfig.cardPayloadsByModel || typeof hostConfig.cardPayloadsByModel !== 'object') {
                 hostConfig.cardPayloadsByModel = {};
               }
+              if (!hostConfig.queueLimit || hostConfig.queueLimit < 1) hostConfig.queueLimit = 5;
               return;
             }
           }
-        } catch {
-          // Fall back to fresh defaults
-        }
+        } catch {}
         hostConfig.deckState = Object.assign({}, baseState || {});
       }
 
+      function isRealSqliteActive() {
+        return Boolean(manifest && manifest.sqliteEngine && hostConfig.sqlMode === 'sqlite');
+      }
+
+      async function executeSql(sql, params, method) {
+        if (isRealSqliteActive()) {
+          const res = await fetch('/__quadsort_dev__/sql', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sql: sql, params: params || [], method: method || 'all' })
+          });
+          const body = await res.json();
+          if (!res.ok || body.error) {
+            throw new Error(body.error || ('SQL HTTP ' + res.status));
+          }
+          return body.rows;
+        }
+
+        // Mock SQL rules fallback
+        const query = String(sql || '');
+        const rules = Array.isArray(hostConfig.sqlRules) ? hostConfig.sqlRules : [];
+        for (const rule of rules) {
+          if (!rule || typeof rule !== 'object') continue;
+          if (rule.method && rule.method !== method) continue;
+          let matched = false;
+          try { matched = new RegExp(rule.match || '.*', 'i').test(query); }
+          catch { matched = query.toLowerCase().includes(String(rule.match || '').toLowerCase()); }
+          if (matched) {
+            if (rule.error) throw new Error(String(rule.error));
+            return rule.rows !== undefined ? rule.rows : (method === 'get' ? undefined : []);
+          }
+        }
+        return method === 'get' ? undefined : [];
+      }
+
+      // ============================================================
+      // Real Algorithm Web Worker Host
+      // ============================================================
+      function stopAlgorithmWorker() {
+        if (algoWorker) {
+          try { algoWorker.terminate(); } catch {}
+          algoWorker = null;
+        }
+        for (const [, pending] of algoPendingRpcs) {
+          clearTimeout(pending.timer);
+          pending.reject(new Error('Algorithm worker restarted'));
+        }
+        algoPendingRpcs.clear();
+      }
+
+      function setAlgoError(message) {
+        algoError = message || null;
+        if (algoError && cardSourceMode === 'algorithm') {
+          algoErrorText.textContent = 'Algorithm error: ' + algoError;
+          algoErrorBanner.setAttribute('data-visible', 'true');
+        } else {
+          algoErrorBanner.setAttribute('data-visible', 'false');
+        }
+      }
+
+      function requestAlgorithmWorker(action, payload, timeoutMs) {
+        if (!algoWorker) {
+          return Promise.reject(new Error('Algorithm worker is not running.'));
+        }
+        const requestId = 'wreq-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+        logBridgeEvent({
+          dir: 'OUT',
+          channel: 'worker',
+          source: 'host -> worker',
+          action: action,
+          payload: payload || {}
+        });
+
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            algoPendingRpcs.delete(requestId);
+            const err = new Error('Algorithm worker timed out on "' + action + '"');
+            logBridgeEvent({ dir: 'ERR', channel: 'worker', source: 'worker', action: action, payload: { error: err.message } });
+            reject(err);
+          }, timeoutMs || 10000);
+
+          algoPendingRpcs.set(requestId, { resolve, reject, timer, action });
+          algoWorker.postMessage({ action: action, requestId: requestId, payload: payload || {} });
+        });
+      }
+
+      function pushStateToAlgorithmWorker() {
+        if (!algoWorker) return;
+        const payload = {
+          bridgeId: algoBridgeId,
+          subjectId: manifest ? manifest.deckSlug : 'dev-deck',
+          state: hostConfig.deckState || {}
+        };
+        logBridgeEvent({ dir: 'OUT', channel: 'worker', source: 'host -> worker', action: 'state', payload: payload });
+        algoWorker.postMessage({ action: 'state', payload: payload });
+      }
+
+      function startAlgorithmWorker() {
+        stopAlgorithmWorker();
+        setAlgoError(null);
+
+        if (!manifest || !manifest.algorithmUrl) {
+          return false;
+        }
+
+        algoBridgeId = 'dev-worker-' + Date.now().toString(36);
+        const workerUrl = manifest.algorithmUrl + '?t=' + Date.now();
+        try {
+          algoWorker = new Worker(workerUrl, { type: 'module' });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setAlgoError('Failed to start algorithm worker: ' + msg);
+          logBridgeEvent({ dir: 'ERR', channel: 'worker', source: 'worker', action: 'spawn', payload: { error: msg } });
+          return false;
+        }
+
+        algoWorker.onerror = (ev) => {
+          const msg = ev.message || 'Unhandled error inside algorithm worker';
+          setAlgoError(msg);
+          logBridgeEvent({
+            dir: 'ERR',
+            channel: 'worker',
+            source: 'worker',
+            action: 'onerror',
+            payload: { message: msg, filename: ev.filename, lineno: ev.lineno }
+          });
+        };
+
+        algoWorker.onmessage = (event) => {
+          const msg = event.data;
+          if (!msg || typeof msg !== 'object') return;
+          const action = typeof msg.action === 'string' ? msg.action : (typeof msg.event === 'string' ? msg.event : '');
+          const requestId = typeof msg.requestId === 'string' ? msg.requestId : null;
+          const payload = msg.payload !== undefined ? msg.payload : {};
+
+          // Response to host -> worker RPC
+          if (action === 'response' && requestId) {
+            const waiter = algoPendingRpcs.get(requestId);
+            if (!waiter) return;
+            clearTimeout(waiter.timer);
+            algoPendingRpcs.delete(requestId);
+
+            if (msg.error !== undefined && msg.error !== null && msg.error !== false) {
+              const errMsg = typeof msg.error === 'string' ? msg.error : JSON.stringify(msg.error);
+              logBridgeEvent({ dir: 'ERR', channel: 'worker', source: 'worker -> host', action: waiter.action, payload: { error: errMsg } });
+              waiter.reject(new Error(errMsg));
+            } else {
+              logBridgeEvent({ dir: 'RES', channel: 'worker', source: 'worker -> host', action: waiter.action, payload: payload });
+              waiter.resolve(payload);
+            }
+            return;
+          }
+
+          if (!action) return;
+
+          logBridgeEvent({ dir: 'IN', channel: 'worker', source: 'worker', action: action, payload: payload });
+
+          const replyWorker = (resPayload, errMsg) => {
+            if (!algoWorker || !requestId) return;
+            const envelope = errMsg
+              ? { action: 'response', requestId: requestId, error: errMsg }
+              : { action: 'response', requestId: requestId, payload: resPayload };
+            logBridgeEvent({
+              dir: errMsg ? 'ERR' : 'RES',
+              channel: 'worker',
+              source: 'host -> worker',
+              action: action,
+              payload: errMsg ? { error: errMsg } : resPayload
+            });
+            algoWorker.postMessage(envelope);
+          };
+
+          if (action === 'sql') {
+            void executeSql(payload.sql, payload.params || [], payload.method || 'all')
+              .then((rows) => replyWorker(rows))
+              .catch((err) => replyWorker(null, err instanceof Error ? err.message : String(err)));
+            return;
+          }
+
+          if (action === 'volume' || action === 'getVolume') {
+            replyWorker({ muted: hostConfig.muted });
+            return;
+          }
+
+          if (action === 'updateState' || action === 'setState') {
+            const nextState = payload.state && typeof payload.state === 'object' ? payload.state : {};
+            hostConfig.deckState = nextState;
+            persistConfig();
+            syncDeckStateEditor();
+            replyWorker({ ok: true, state: hostConfig.deckState });
+            if (mountedFrames.settings) {
+              postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
+            }
+            return;
+          }
+
+          if (action === 'patchState') {
+            const patch = payload.patch && typeof payload.patch === 'object' ? payload.patch : {};
+            hostConfig.deckState = Object.assign({}, hostConfig.deckState, patch);
+            persistConfig();
+            syncDeckStateEditor();
+            replyWorker({ ok: true, state: hostConfig.deckState });
+            if (mountedFrames.settings) {
+              postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
+            }
+            return;
+          }
+
+          if (requestId) {
+            replyWorker(null, 'Unsupported dev worker action: ' + action);
+          }
+        };
+
+        // Initial handshake matching Quadsort runtime
+        pushStateToAlgorithmWorker();
+        algoWorker.postMessage({ action: 'volume', payload: { muted: hostConfig.muted } });
+        return true;
+      }
+
+      function resolveModelForVersoPath(versoPath) {
+        if (!manifest || !manifest.models.length) return null;
+        if (!versoPath) return manifest.models[0];
+        const clean = String(versoPath).replace(/^\\/+|\\/+$/g, '');
+        const exact = manifest.models.find((m) => m.versoPath === clean || m.name === clean);
+        if (exact) return exact;
+        const prefixed = clean.startsWith('models/') ? clean : 'models/' + clean;
+        return manifest.models.find((m) => m.versoPath === prefixed) || null;
+      }
+
+      function getActiveAlgorithmCard() {
+        if (!algoQueue.length) return null;
+        return algoQueue[Math.min(algoQueueIndex, algoQueue.length - 1)] || null;
+      }
+
+      function renderAlgorithmBar() {
+        const showAlgo = cardSourceMode === 'algorithm' && Boolean(manifest && manifest.algorithmUrl);
+        algoBar.style.display = showAlgo ? 'flex' : 'none';
+        if (!showAlgo) return;
+
+        queueCardSelect.innerHTML = '';
+        if (algoQueue.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = algoLoading ? 'Loading queue…' : 'Queue empty (0 cards)';
+          queueCardSelect.appendChild(opt);
+          queueCardSelect.disabled = true;
+        } else {
+          queueCardSelect.disabled = false;
+          algoQueue.forEach((card, idx) => {
+            const opt = document.createElement('option');
+            opt.value = String(idx);
+            const label = card.title || card.id || ('Card #' + (idx + 1));
+            opt.textContent = '#' + (idx + 1) + '/' + algoQueue.length + ' · ' + label;
+            queueCardSelect.appendChild(opt);
+          });
+          queueCardSelect.value = String(Math.min(algoQueueIndex, algoQueue.length - 1));
+        }
+
+        prevQueueCardBtn.disabled = algoQueueIndex <= 0;
+        nextQueueCardBtn.disabled = algoQueueIndex >= algoQueue.length - 1;
+        copyToTestDataBtn.disabled = algoQueue.length === 0;
+
+        const parts = [];
+        if (algoLoading) parts.push('Fetching queue…');
+        else parts.push(algoQueue.length + ' queued');
+        if (algoLastUrgency !== null) parts.push('urgency ' + algoLastUrgency);
+        algoStatusText.textContent = parts.join(' · ');
+      }
+
+      async function fetchAlgorithmQueue(keepIndex) {
+        if (!manifest || !manifest.algorithmUrl) return;
+        if (!algoWorker) startAlgorithmWorker();
+        if (!algoWorker) return;
+
+        algoLoading = true;
+        setAlgoError(null);
+        renderAlgorithmBar();
+
+        try {
+          const raw = await requestAlgorithmWorker('queue', { limit: Number(hostConfig.queueLimit) || 5 });
+          const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.queue) ? raw.queue : []);
+          algoQueue = list.filter((item) => item && typeof item === 'object');
+          if (!keepIndex || algoQueueIndex >= algoQueue.length) {
+            algoQueueIndex = 0;
+          }
+
+          if (algoQueue.length > 0) {
+            const active = getActiveAlgorithmCard();
+            currentCardId = (active && active.id) ? String(active.id) : ('algo-card-' + (++cardIdCounter));
+            const matchedModel = resolveModelForVersoPath(active && active.versoPath);
+            if (matchedModel) {
+              selectedModelPath = matchedModel.versoPath;
+              modelSelect.value = selectedModelPath;
+            }
+          }
+        } catch (err) {
+          setAlgoError(err instanceof Error ? err.message : String(err));
+        } finally {
+          algoLoading = false;
+          renderAlgorithmBar();
+          if (cardSourceMode === 'algorithm') {
+            isFlipped = false;
+            hasFlipped = false;
+            flipCount = 0;
+            cardEndState = {};
+            cardSummary = '';
+            renderCardStage();
+          }
+        }
+      }
+
+      // ============================================================
+      // Model & Card State Helpers
+      // ============================================================
       function getCurrentModel() {
         if (!manifest || !manifest.models.length) return null;
+        if (cardSourceMode === 'algorithm') {
+          const activeCard = getActiveAlgorithmCard();
+          if (activeCard && activeCard.versoPath) {
+            const resolved = resolveModelForVersoPath(activeCard.versoPath);
+            if (resolved) return resolved;
+          }
+        }
         return manifest.models.find((m) => m.versoPath === selectedModelPath) || manifest.models[0];
       }
 
@@ -1653,6 +2020,20 @@ export function renderWorkbenchHtml() {
           data: Object.assign({}, DEFAULT_CARD_DATA),
           state: Object.assign({}, DEFAULT_CARD_STATE)
         };
+      }
+
+      function getActiveCardDataAndState() {
+        if (cardSourceMode === 'algorithm') {
+          const active = getActiveAlgorithmCard();
+          if (active) {
+            return {
+              data: active.data && typeof active.data === 'object' ? active.data : {},
+              state: active.state && typeof active.state === 'object' ? active.state : {}
+            };
+          }
+        }
+        const model = getCurrentModel();
+        return getModelPayload(model ? model.versoPath : 'models/default');
       }
 
       function postToFrame(targetKey, msg, silentLog) {
@@ -1684,8 +2065,7 @@ export function renderWorkbenchHtml() {
 
       function buildCardStatePayload(side) {
         const model = getCurrentModel();
-        const versoPath = model ? model.versoPath : 'models/default';
-        const mock = getModelPayload(versoPath);
+        const active = getActiveCardDataAndState();
         return {
           cardId: currentCardId,
           subjectId: manifest ? manifest.deckSlug : 'dev-deck',
@@ -1694,8 +2074,8 @@ export function renderWorkbenchHtml() {
           hasBack: Boolean(model && model.mode === 'flip'),
           isFlipped: isFlipped,
           hasFlipped: hasFlipped,
-          data: mock.data,
-          state: mock.state
+          data: active.data,
+          state: active.state
         };
       }
 
@@ -1717,8 +2097,7 @@ export function renderWorkbenchHtml() {
       }
 
       function pushCardStateToSide(side) {
-        const payload = buildCardStatePayload(side);
-        postToFrame(side, { action: 'state', payload: payload });
+        postToFrame(side, { action: 'state', payload: buildCardStatePayload(side) });
       }
 
       function pushStylesheetToServerAndFrames() {
@@ -1735,7 +2114,6 @@ export function renderWorkbenchHtml() {
           }
         });
 
-        // Keep card radius CSS variable aligned visually on frame container
         document.documentElement.style.setProperty('--card-radius', hostConfig.theme.tokens.radius || '16px');
       }
 
@@ -1749,6 +2127,10 @@ export function renderWorkbenchHtml() {
             postToFrame(key, { action: 'volume', payload: payload });
           }
         });
+        if (algoWorker) {
+          logBridgeEvent({ dir: 'OUT', channel: 'worker', source: 'host -> worker', action: 'volume', payload: payload });
+          algoWorker.postMessage({ action: 'volume', payload: payload });
+        }
         showStageNotice(hostConfig.muted ? 'Host Audio: Muted' : 'Host Audio: Sound On');
       }
 
@@ -1763,6 +2145,30 @@ export function renderWorkbenchHtml() {
       function syncHapticsButton() {
         settingsHapticsBtn.textContent = hostConfig.hapticsEnabled ? 'Haptics: On' : 'Haptics: Off';
         settingsHapticsBtn.classList.toggle('wb-btn-active', hostConfig.hapticsEnabled);
+      }
+
+      function syncSqlModeControls() {
+        const hasSqlite = Boolean(manifest && manifest.sqliteEngine);
+        const sqliteBtn = sqlModeSwitch.querySelector('[data-sql-mode="sqlite"]');
+        const mockBtn = sqlModeSwitch.querySelector('[data-sql-mode="mock"]');
+        if (sqliteBtn) sqliteBtn.disabled = !hasSqlite;
+        if (!hasSqlite && hostConfig.sqlMode === 'sqlite') {
+          hostConfig.sqlMode = 'mock';
+        }
+        if (sqliteBtn) sqliteBtn.setAttribute('data-active', hostConfig.sqlMode === 'sqlite' ? 'true' : 'false');
+        if (mockBtn) mockBtn.setAttribute('data-active', hostConfig.sqlMode === 'mock' ? 'true' : 'false');
+        resetSqliteBtn.disabled = !hasSqlite;
+
+        if (hasSqlite) {
+          sqlBackendDesc.textContent =
+            hostConfig.sqlMode === 'sqlite'
+              ? 'Running real queries on temp copy of ' + manifest.databaseName + ' (' + manifest.sqliteEngine + ')'
+              : 'Using Mock SQL Rules below (' + manifest.databaseName + ' available)';
+        } else if (manifest && manifest.databaseName) {
+          sqlBackendDesc.textContent = 'Found ' + manifest.databaseName + ' but Node SQLite driver unavailable (using Mock Rules)';
+        } else {
+          sqlBackendDesc.textContent = 'No .sqlite file found in project root (using Mock Rules)';
+        }
       }
 
       function flipActiveCard(force) {
@@ -1783,20 +2189,13 @@ export function renderWorkbenchHtml() {
         }
 
         const flipper = document.getElementById('interactiveCardFlipper');
-        if (flipper) {
-          flipper.setAttribute('data-flipped', isFlipped ? 'true' : 'false');
-        }
+        if (flipper) flipper.setAttribute('data-flipped', isFlipped ? 'true' : 'false');
 
         ['front', 'back'].forEach((side) => {
           if (mountedFrames[side]) {
             postToFrame(side, {
               action: 'flipped',
-              payload: {
-                isFlipped: isFlipped,
-                hasFlipped: hasFlipped,
-                flipCount: flipCount,
-                side: side
-              }
+              payload: { isFlipped: isFlipped, hasFlipped: hasFlipped, flipCount: flipCount, side: side }
             });
           }
         });
@@ -1808,31 +2207,96 @@ export function renderWorkbenchHtml() {
         const dir = direction || RATING_TO_DIRECTION[rating] || 'right';
         const resolvedRating = rating || DIRECTION_TO_RATING[dir] || 3;
         const info = RATING_LABELS[resolvedRating] || RATING_LABELS[3];
+        const model = getCurrentModel();
+        const hasBack = Boolean(model && model.mode === 'flip');
 
         if (extraEndState && typeof extraEndState === 'object') {
           cardEndState = Object.assign({}, cardEndState, extraEndState);
         }
 
-        logBridgeEvent({
-          dir: 'OUT',
-          channel: 'card',
-          source: 'sim-review',
-          action: 'review (mock)',
-          payload: {
-            cardId: currentCardId,
+        const activeAlgoCard = cardSourceMode === 'algorithm' ? getActiveAlgorithmCard() : null;
+        if (activeAlgoCard && algoWorker) {
+          const reviewedCard = Object.assign({}, activeAlgoCard, {
+            endState: Object.assign({}, activeAlgoCard.endState || {}, cardEndState)
+          });
+          void requestAlgorithmWorker('review', {
+            card: reviewedCard,
             rating: resolvedRating,
-            direction: dir,
             flipped: hasFlipped,
             isFlipped: isFlipped,
             flipCount: flipCount,
-            endState: cardEndState,
-            summary: cardSummary || undefined
-          }
-        });
-
-        showStageNotice('Rated ' + resolvedRating + ' (' + info.label + ' · ' + dir + ')');
+            hasBack: hasBack
+          }).then(() => {
+            showStageNotice('Reviewed ' + resolvedRating + ' (' + info.label + ') via algorithm');
+          }).catch((err) => {
+            setAlgoError(err instanceof Error ? err.message : String(err));
+          });
+        } else {
+          logBridgeEvent({
+            dir: 'OUT',
+            channel: 'card',
+            source: 'sim-review',
+            action: 'review (mock)',
+            payload: {
+              cardId: currentCardId,
+              rating: resolvedRating,
+              direction: dir,
+              flipped: hasFlipped,
+              isFlipped: isFlipped,
+              flipCount: flipCount,
+              hasBack: hasBack,
+              endState: cardEndState,
+              summary: cardSummary || undefined
+            }
+          });
+          showStageNotice('Rated ' + resolvedRating + ' (' + info.label + ' · ' + dir + ')');
+        }
 
         const dragLayer = document.getElementById('interactiveCardDragLayer');
+        const finishTransition = () => {
+          if (cardSourceMode === 'algorithm' && algoWorker) {
+            if (algoQueueIndex + 1 < algoQueue.length) {
+              algoQueueIndex += 1;
+              const nextCard = getActiveAlgorithmCard();
+              currentCardId = (nextCard && nextCard.id) ? String(nextCard.id) : ('algo-card-' + (++cardIdCounter));
+              isFlipped = false;
+              hasFlipped = false;
+              flipCount = 0;
+              cardEndState = {};
+              cardSummary = '';
+              renderAlgorithmBar();
+              renderCardStage();
+            } else {
+              void fetchAlgorithmQueue(false);
+            }
+            return;
+          }
+
+          cardIdCounter += 1;
+          currentCardId = 'dev-card-' + cardIdCounter;
+          isFlipped = false;
+          hasFlipped = false;
+          flipCount = 0;
+          cardEndState = {};
+          cardSummary = '';
+
+          const flipper = document.getElementById('interactiveCardFlipper');
+          if (flipper) flipper.setAttribute('data-flipped', 'false');
+
+          if (dragLayer) {
+            dragLayer.style.transition = 'none';
+            dragLayer.style.transform = 'translate3d(0, 12px, 0) scale(0.97)';
+            dragLayer.style.opacity = '0';
+            void dragLayer.offsetWidth;
+            dragLayer.style.transition = '';
+            dragLayer.style.transform = '';
+            dragLayer.style.opacity = '1';
+          }
+
+          if (mountedFrames.front) pushCardStateToSide('front');
+          if (mountedFrames.back) pushCardStateToSide('back');
+        };
+
         if (dragLayer) {
           const fly = {
             left: 'translate3d(-380px, 24px, 0) rotate(-14deg)',
@@ -1843,54 +2307,10 @@ export function renderWorkbenchHtml() {
           dragLayer.classList.remove('is-dragging');
           dragLayer.style.transform = fly[dir] || fly.right;
           dragLayer.style.opacity = '0';
-
-          setTimeout(() => {
-            // Prepare fresh card cycle
-            cardIdCounter += 1;
-            currentCardId = 'dev-card-' + cardIdCounter;
-            isFlipped = false;
-            hasFlipped = false;
-            flipCount = 0;
-            cardEndState = {};
-            cardSummary = '';
-
-            const flipper = document.getElementById('interactiveCardFlipper');
-            if (flipper) flipper.setAttribute('data-flipped', 'false');
-
-            dragLayer.style.transition = 'none';
-            dragLayer.style.transform = 'translate3d(0, 12px, 0) scale(0.97)';
-            dragLayer.style.opacity = '0';
-            void dragLayer.offsetWidth;
-            dragLayer.style.transition = '';
-            dragLayer.style.transform = '';
-            dragLayer.style.opacity = '1';
-
-            if (mountedFrames.front) pushCardStateToSide('front');
-            if (mountedFrames.back) pushCardStateToSide('back');
-          }, 260);
+          setTimeout(finishTransition, 260);
+        } else {
+          finishTransition();
         }
-      }
-
-      function executeMockSql(sql, params, method) {
-        const query = String(sql || '');
-        const rules = Array.isArray(hostConfig.sqlRules) ? hostConfig.sqlRules : [];
-        for (const rule of rules) {
-          if (!rule || typeof rule !== 'object') continue;
-          if (rule.method && rule.method !== method) continue;
-          let matched = false;
-          try {
-            matched = new RegExp(rule.match || '.*', 'i').test(query);
-          } catch {
-            matched = query.toLowerCase().includes(String(rule.match || '').toLowerCase());
-          }
-          if (matched) {
-            if (rule.error) {
-              throw new Error(String(rule.error));
-            }
-            return rule.rows !== undefined ? rule.rows : (method === 'get' ? undefined : []);
-          }
-        }
-        return method === 'get' ? undefined : [];
       }
 
       function respondToIframe(targetKey, requestId, payload, errorMsg) {
@@ -1905,7 +2325,7 @@ export function renderWorkbenchHtml() {
         else send();
       }
 
-      // Pointer drag-out handling (mirrors Quadsort's host-side drag handoff)
+      // Pointer drag-out handling
       function beginCardDrag(startX, startY, sourceKey, pointerId) {
         const dragLayer = document.getElementById('interactiveCardDragLayer');
         if (!dragLayer) return;
@@ -1985,11 +2405,20 @@ export function renderWorkbenchHtml() {
         if (!dragSession) return;
         updateCardDragVisual(ev.clientX - dragSession.startX, ev.clientY - dragSession.startY);
       });
-
       window.addEventListener('pointerup', () => finishCardDrag(false));
       window.addEventListener('pointercancel', () => finishCardDrag(true));
 
-      // Global bridge message handler (exact Quadsort protocol!)
+      function pushInitialContextToFrame(frameKey) {
+        if (frameKey === 'settings') {
+          postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
+        } else {
+          pushCardStateToSide(frameKey);
+        }
+        postToFrame(frameKey, { action: 'volume', payload: { muted: hostConfig.muted } }, true);
+        postToFrame(frameKey, { action: 'stylesheet', payload: getStylesheetPayload() }, true);
+      }
+
+      // Global iframe bridge message handler
       window.addEventListener('message', (event) => {
         const msg = event.data;
         if (!msg || typeof msg !== 'object') return;
@@ -2006,17 +2435,16 @@ export function renderWorkbenchHtml() {
         const requestId = typeof msg.requestId === 'string' ? msg.requestId : null;
         const channel = sourceKey === 'settings' ? 'settings' : 'card';
 
-        if (action !== 'dragMove') {
-          logBridgeEvent({
-            dir: 'IN',
-            channel: channel,
-            source: sourceKey,
-            action: action,
-            payload: payload
-          });
+        // Zero-race handshake when React/Vue/Svelte mounts createCardBridge/createSettingsBridge
+        if (action === 'bridgeReady') {
+          pushInitialContextToFrame(sourceKey);
+          return;
         }
 
-        // Common actions across card & settings
+        if (action !== 'dragMove') {
+          logBridgeEvent({ dir: 'IN', channel: channel, source: sourceKey, action: action, payload: payload });
+        }
+
         if (action === 'haptic' || action === 'haptics' || action === 'vibrate') {
           if (hostConfig.hapticsEnabled) {
             const label = payload.style || payload.notificationType || payload.type || 'light';
@@ -2043,10 +2471,10 @@ export function renderWorkbenchHtml() {
             return;
           }
           if (action === 'updateState' || action === 'setState') {
-            const nextState = payload.state && typeof payload.state === 'object' ? payload.state : {};
-            hostConfig.deckState = nextState;
+            hostConfig.deckState = payload.state && typeof payload.state === 'object' ? payload.state : {};
             persistConfig();
             syncDeckStateEditor();
+            pushStateToAlgorithmWorker();
             if (requestId) respondToIframe('settings', requestId, { ok: true, state: hostConfig.deckState });
             postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
             return;
@@ -2056,29 +2484,30 @@ export function renderWorkbenchHtml() {
             hostConfig.deckState = Object.assign({}, hostConfig.deckState, patch);
             persistConfig();
             syncDeckStateEditor();
+            pushStateToAlgorithmWorker();
             if (requestId) respondToIframe('settings', requestId, { ok: true, state: hostConfig.deckState });
             postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
             return;
           }
           if (action === 'refreshQueue') {
             showStageNotice('Dashboard requested refreshQueue()');
+            if (manifest && manifest.algorithmUrl) void fetchAlgorithmQueue(false);
             if (requestId) respondToIframe('settings', requestId, { ok: true });
             return;
           }
           if (action === 'sql') {
-            try {
-              const rows = executeMockSql(payload.sql, payload.params || [], payload.method || 'all');
-              if (requestId) respondToIframe('settings', requestId, rows);
-            } catch (err) {
-              const errMsg = err instanceof Error ? err.message : String(err);
-              logBridgeEvent({ dir: 'ERR', channel: 'settings', source: 'mock-sql', action: 'sql', payload: { error: errMsg, sql: payload.sql } });
-              if (requestId) respondToIframe('settings', requestId, null, errMsg);
-            }
+            void executeSql(payload.sql, payload.params || [], payload.method || 'all')
+              .then((rows) => {
+                if (requestId) respondToIframe('settings', requestId, rows);
+              })
+              .catch((err) => {
+                const errMsg = err instanceof Error ? err.message : String(err);
+                logBridgeEvent({ dir: 'ERR', channel: 'settings', source: 'sql', action: 'sql', payload: { error: errMsg, sql: payload.sql } });
+                if (requestId) respondToIframe('settings', requestId, null, errMsg);
+              });
             return;
           }
-          if (requestId) {
-            respondToIframe('settings', requestId, null, 'Unsupported dev settings action: ' + action);
-          }
+          if (requestId) respondToIframe('settings', requestId, null, 'Unsupported dev settings action: ' + action);
           return;
         }
 
@@ -2125,9 +2554,7 @@ export function renderWorkbenchHtml() {
           if (payload.endState && typeof payload.endState === 'object') {
             cardEndState = Object.assign({}, cardEndState, payload.endState);
           }
-          if (typeof payload.summary === 'string') {
-            cardSummary = payload.summary;
-          }
+          if (typeof payload.summary === 'string') cardSummary = payload.summary;
           if (requestId) respondToIframe(sourceKey, requestId, { ok: true });
           return;
         }
@@ -2143,18 +2570,13 @@ export function renderWorkbenchHtml() {
         if (action === 'review') {
           const dir = typeof payload.direction === 'string' ? payload.direction : undefined;
           const rating = typeof payload.rating === 'number' ? payload.rating : (dir ? DIRECTION_TO_RATING[dir] : 3);
-          if (payload.autoSwipe) {
-            simulateCardSort(rating, dir, payload.endState);
-          } else {
-            showStageNotice('Review received: rating ' + rating);
-          }
+          if (payload.autoSwipe) simulateCardSort(rating, dir, payload.endState);
+          else showStageNotice('Review received: rating ' + rating);
           if (requestId) respondToIframe(sourceKey, requestId, { ok: true, rating: rating });
           return;
         }
 
-        if (requestId) {
-          respondToIframe(sourceKey, requestId, { ok: true });
-        }
+        if (requestId) respondToIframe(sourceKey, requestId, { ok: true });
       });
 
       function createSandboxedIframe(src, className, frameKey) {
@@ -2162,15 +2584,11 @@ export function renderWorkbenchHtml() {
         iframe.className = className;
         iframe.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
         iframe.src = src;
+        // Register early so bridgeReady messages fired before window.onload are accepted immediately
+        mountedFrames[frameKey] = iframe;
         iframe.addEventListener('load', () => {
           mountedFrames[frameKey] = iframe;
-          if (frameKey === 'settings') {
-            postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
-          } else {
-            pushCardStateToSide(frameKey);
-          }
-          postToFrame(frameKey, { action: 'volume', payload: { muted: hostConfig.muted } }, true);
-          postToFrame(frameKey, { action: 'stylesheet', payload: getStylesheetPayload() }, true);
+          pushInitialContextToFrame(frameKey);
         });
         return iframe;
       }
@@ -2180,25 +2598,45 @@ export function renderWorkbenchHtml() {
         mountedFrames.back = null;
         cardStageContent.innerHTML = '';
 
-        const model = getCurrentModel();
-        if (!model) {
+        renderAlgorithmBar();
+
+        if (cardSourceMode === 'algorithm' && algoQueue.length === 0) {
           cardRatingBar.style.display = 'none';
           viewModeSwitch.style.display = 'none';
           flipCardBtn.disabled = true;
           modelModeText.textContent = '';
           cardStageContent.innerHTML =
             '<div class="wb-empty">' +
-              '<h3>No card models found</h3>' +
-              '<p>Add a card template under <code>src/models/&lt;model&gt;/front.html</code> (or <code>app.html</code> / <code>index.html</code>) and it will appear here automatically.</p>' +
+              '<h3>' + (algoLoading ? 'Fetching queue from algorithm…' : 'Algorithm queue is empty') + '</h3>' +
+              '<p>' + (algoLoading
+                ? 'Running your deck&#39;s <code>algorithm</code> worker and querying the database.'
+                : 'Your algorithm returned 0 cards for <code>queue({ limit })</code>. Click <strong>Fetch Queue</strong>, check the <strong>Bridge Console</strong> for errors, or switch to <strong>Test Data</strong> to inspect templates directly.') +
+              '</p>' +
+            '</div>';
+          return;
+        }
+
+        const model = getCurrentModel();
+        if (!model) {
+          cardRatingBar.style.display = 'none';
+          viewModeSwitch.style.display = 'none';
+          flipCardBtn.disabled = true;
+          modelModeText.textContent = '';
+          const activeCard = cardSourceMode === 'algorithm' ? getActiveAlgorithmCard() : null;
+          cardStageContent.innerHTML =
+            '<div class="wb-empty">' +
+              '<h3>' + (activeCard ? 'Model not found: ' + escapeHtml(activeCard.versoPath || '(empty)') : 'No card models found') + '</h3>' +
+              '<p>Add a card template under <code>src/models/&lt;model&gt;/front.html</code> (or <code>app.html</code> / <code>index.html</code>) matching <code>card.versoPath</code>.</p>' +
             '</div>';
           return;
         }
 
         const isFlipModel = model.mode === 'flip' && Boolean(model.backUrl);
-        modelModeText.textContent = model.versoPath + ' · ' + (isFlipModel ? '2-sided flip' : '1-sided');
+        modelModeText.textContent = model.versoPath + ' · ' + (isFlipModel ? '2-sided' : '1-sided');
         viewModeSwitch.style.display = isFlipModel ? 'inline-flex' : 'none';
         flipCardBtn.disabled = !isFlipModel || cardViewMode === 'split';
         cardRatingBar.style.display = 'flex';
+        ratingBarLabel.textContent = cardSourceMode === 'algorithm' ? 'Review via algorithm:' : 'Simulate swipe:';
 
         syncCardPayloadEditor();
 
@@ -2235,7 +2673,6 @@ export function renderWorkbenchHtml() {
           return;
         }
 
-        // Interactive 3D card frame
         const perspective = document.createElement('div');
         perspective.className = 'wb-card-perspective';
         perspective.style.width = w + 'px';
@@ -2263,7 +2700,7 @@ export function renderWorkbenchHtml() {
 
           const grip = document.createElement('div');
           grip.className = 'wb-card-grip';
-          grip.title = 'Drag to simulate swiping card out';
+          grip.title = 'Drag to swipe card out';
           grip.addEventListener('pointerdown', (ev) => {
             if (ev.button !== 0 && ev.pointerType === 'mouse') return;
             ev.preventDefault();
@@ -2316,11 +2753,10 @@ export function renderWorkbenchHtml() {
 
       function syncCardPayloadEditor() {
         const model = getCurrentModel();
-        if (!model) return;
-        const mock = getModelPayload(model.versoPath);
-        payloadModelLabel.textContent = model.versoPath;
-        quickCardDataInput.value = JSON.stringify(mock.data, null, 2);
-        quickCardStateInput.value = JSON.stringify(mock.state, null, 2);
+        const active = getActiveCardDataAndState();
+        payloadModelLabel.textContent = (model ? model.versoPath : '') + (cardSourceMode === 'algorithm' ? ' (live algorithm card)' : ' (test data)');
+        quickCardDataInput.value = JSON.stringify(active.data, null, 2);
+        quickCardStateInput.value = JSON.stringify(active.state, null, 2);
         cardPayloadError.textContent = '';
       }
 
@@ -2328,6 +2764,18 @@ export function renderWorkbenchHtml() {
         deckStateInput.value = JSON.stringify(hostConfig.deckState || {}, null, 2);
         deckStateError.textContent = '';
         syncDeckStateKeysSummary();
+      }
+
+      function syncCardSourceControls() {
+        const hasAlgo = Boolean(manifest && manifest.algorithmUrl);
+        const algoBtn = cardSourceSwitch.querySelector('[data-source-mode="algorithm"]');
+        const mockBtn = cardSourceSwitch.querySelector('[data-source-mode="mock"]');
+        if (algoBtn) algoBtn.disabled = !hasAlgo;
+        if (!hasAlgo) cardSourceMode = 'mock';
+        if (algoBtn) algoBtn.setAttribute('data-active', cardSourceMode === 'algorithm' ? 'true' : 'false');
+        if (mockBtn) mockBtn.setAttribute('data-active', cardSourceMode === 'mock' ? 'true' : 'false');
+        modelSelect.style.display = cardSourceMode === 'mock' ? '' : 'none';
+        setAlgoError(algoError);
       }
 
       function renderThemeControls() {
@@ -2407,18 +2855,19 @@ export function renderWorkbenchHtml() {
 
       function normalizeHex6(hex) {
         const clean = String(hex || '#000000').replace('#', '');
-        if (clean.length === 3) {
-          return '#' + clean.split('').map((c) => c + c).join('');
-        }
+        if (clean.length === 3) return '#' + clean.split('').map((c) => c + c).join('');
         return '#' + clean.slice(0, 6).padEnd(6, '0');
       }
 
       function syncSettingsTabInputs() {
         syncMuteButtons();
         syncHapticsButton();
+        syncSqlModeControls();
         renderThemeControls();
         syncDeckStateEditor();
         sqlRulesInput.value = JSON.stringify(hostConfig.sqlRules || DEFAULT_SQL_RULES, null, 2);
+        queueLimitInput.value = String(hostConfig.queueLimit || 5);
+        queueLimitText.textContent = String(hostConfig.queueLimit || 5);
         latencyInput.value = String(hostConfig.rpcLatencyMs || 0);
         latencyValueText.textContent = (hostConfig.rpcLatencyMs || 0) + 'ms';
         cardWidthInput.value = String(hostConfig.cardWidth);
@@ -2470,31 +2919,43 @@ export function renderWorkbenchHtml() {
 
       async function loadManifest(isRefresh) {
         const res = await fetch('/__quadsort_dev__/manifest');
-        const nextManifest = await res.json();
-        manifest = nextManifest;
+        manifest = await res.json();
 
         const metaName = (manifest.metadata && manifest.metadata.name) || manifest.deckSlug;
         const metaVer = (manifest.metadata && manifest.metadata.version) ? 'v' + manifest.metadata.version : 'draft';
-        deckMetaText.textContent = metaName + ' · ' + metaVer + (manifest.mediaFiles.length ? ' · ' + manifest.mediaFiles.length + ' media' : '');
+        const extras = [];
+        if (manifest.hasAlgorithm) extras.push('algorithm');
+        if (manifest.databaseName) extras.push(manifest.databaseName);
+        if (manifest.mediaFiles.length) extras.push(manifest.mediaFiles.length + ' media');
+        deckMetaText.textContent = metaName + ' · ' + metaVer + (extras.length ? ' · ' + extras.join(' · ') : '');
         tabCardsCount.textContent = manifest.models.length ? String(manifest.models.length) : '';
 
         if (!isRefresh) {
           storageKey = 'quadsort_dev_state_' + manifest.deckSlug;
           hydrateConfig((manifest.metadata && manifest.metadata.baseState) || {});
+          cardSourceMode = manifest.algorithmUrl ? 'algorithm' : 'mock';
           syncSettingsTabInputs();
           pushStylesheetToServerAndFrames();
+        } else {
+          syncSqlModeControls();
         }
 
         renderModelSelector();
-        if (!isRefresh || activeTab === 'cards') {
+        syncCardSourceControls();
+
+        if (!isRefresh && cardSourceMode === 'algorithm' && manifest.algorithmUrl) {
+          startAlgorithmWorker();
+          await fetchAlgorithmQueue(false);
+        } else if (!isRefresh || activeTab === 'cards') {
           renderCardStage();
         }
+
         if (activeTab === 'dashboard' || (isRefresh && mountedFrames.settings)) {
           renderDashboardView();
         }
       }
 
-      // Wire UI event listeners
+      // Wire UI listeners
       document.querySelectorAll('.wb-tab').forEach((btn) => {
         btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
       });
@@ -2504,7 +2965,31 @@ export function renderWorkbenchHtml() {
 
       topReloadBtn.addEventListener('click', () => {
         if (activeTab === 'dashboard') renderDashboardView();
+        else if (cardSourceMode === 'algorithm') void fetchAlgorithmQueue(true);
         else renderCardStage();
+      });
+
+      cardSourceSwitch.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-source-mode');
+          if (mode === 'algorithm' && (!manifest || !manifest.algorithmUrl)) return;
+          cardSourceMode = mode;
+          syncCardSourceControls();
+          if (mode === 'algorithm') {
+            if (!algoWorker) startAlgorithmWorker();
+            if (algoQueue.length === 0) void fetchAlgorithmQueue(false);
+            else renderCardStage();
+          } else {
+            setAlgoError(null);
+            renderCardStage();
+          }
+        });
+      });
+
+      switchToTestDataBtn.addEventListener('click', () => {
+        cardSourceMode = 'mock';
+        syncCardSourceControls();
+        renderCardStage();
       });
 
       modelSelect.addEventListener('change', () => {
@@ -2513,6 +2998,74 @@ export function renderWorkbenchHtml() {
         hasFlipped = false;
         flipCount = 0;
         renderCardStage();
+      });
+
+      queueCardSelect.addEventListener('change', () => {
+        algoQueueIndex = Math.max(0, Number(queueCardSelect.value) || 0);
+        const card = getActiveAlgorithmCard();
+        currentCardId = (card && card.id) ? String(card.id) : ('algo-card-' + (++cardIdCounter));
+        isFlipped = false;
+        hasFlipped = false;
+        flipCount = 0;
+        cardEndState = {};
+        cardSummary = '';
+        renderCardStage();
+      });
+
+      prevQueueCardBtn.addEventListener('click', () => {
+        if (algoQueueIndex <= 0) return;
+        algoQueueIndex -= 1;
+        const card = getActiveAlgorithmCard();
+        currentCardId = (card && card.id) ? String(card.id) : ('algo-card-' + (++cardIdCounter));
+        isFlipped = false;
+        hasFlipped = false;
+        flipCount = 0;
+        renderCardStage();
+      });
+
+      nextQueueCardBtn.addEventListener('click', () => {
+        if (algoQueueIndex >= algoQueue.length - 1) return;
+        algoQueueIndex += 1;
+        const card = getActiveAlgorithmCard();
+        currentCardId = (card && card.id) ? String(card.id) : ('algo-card-' + (++cardIdCounter));
+        isFlipped = false;
+        hasFlipped = false;
+        flipCount = 0;
+        renderCardStage();
+      });
+
+      fetchQueueBtn.addEventListener('click', () => void fetchAlgorithmQueue(false));
+
+      checkUrgencyBtn.addEventListener('click', () => {
+        if (!algoWorker) startAlgorithmWorker();
+        void requestAlgorithmWorker('urgency', {})
+          .then((res) => {
+            const val = typeof res === 'number' ? res : (res && typeof res.urgency === 'number' ? res.urgency : null);
+            algoLastUrgency = val !== null ? Number(val.toFixed(3)) : JSON.stringify(res);
+            renderAlgorithmBar();
+            showStageNotice('Algorithm urgency: ' + algoLastUrgency);
+          })
+          .catch((err) => {
+            setAlgoError(err instanceof Error ? err.message : String(err));
+          });
+      });
+
+      copyToTestDataBtn.addEventListener('click', () => {
+        const card = getActiveAlgorithmCard();
+        const model = getCurrentModel();
+        if (!card || !model) return;
+        hostConfig.cardPayloadsByModel[model.versoPath] = {
+          data: card.data && typeof card.data === 'object' ? card.data : {},
+          state: card.state && typeof card.state === 'object' ? card.state : {}
+        };
+        persistConfig();
+        showStageNotice('Saved card payload to Test Data for ' + model.name);
+      });
+
+      restartWorkerBtn.addEventListener('click', () => {
+        startAlgorithmWorker();
+        void fetchAlgorithmQueue(false);
+        showStageNotice('Restarted algorithm worker');
       });
 
       viewModeSwitch.querySelectorAll('button').forEach((btn) => {
@@ -2550,8 +3103,15 @@ export function renderWorkbenchHtml() {
           if (!parsedState || typeof parsedState !== 'object' || Array.isArray(parsedState)) {
             throw new Error('card.state must be a JSON object');
           }
-          hostConfig.cardPayloadsByModel[model.versoPath] = { data: parsedData, state: parsedState };
-          persistConfig();
+          if (cardSourceMode === 'algorithm' && algoQueue[algoQueueIndex]) {
+            algoQueue[algoQueueIndex] = Object.assign({}, algoQueue[algoQueueIndex], {
+              data: parsedData,
+              state: parsedState
+            });
+          } else {
+            hostConfig.cardPayloadsByModel[model.versoPath] = { data: parsedData, state: parsedState };
+            persistConfig();
+          }
           cardPayloadError.textContent = '';
           if (mountedFrames.front) pushCardStateToSide('front');
           if (mountedFrames.back) pushCardStateToSide('back');
@@ -2573,10 +3133,33 @@ export function renderWorkbenchHtml() {
           postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
         }
       });
-
       reloadDashboardBtn.addEventListener('click', () => renderDashboardView());
 
-      // Theme & settings tab listeners
+      // Settings tab listeners
+      sqlModeSwitch.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.disabled) return;
+          hostConfig.sqlMode = btn.getAttribute('data-sql-mode');
+          persistConfig();
+          syncSqlModeControls();
+          if (cardSourceMode === 'algorithm' && manifest && manifest.algorithmUrl) {
+            void fetchAlgorithmQueue(false);
+          }
+        });
+      });
+
+      resetSqliteBtn.addEventListener('click', () => {
+        void fetch('/__quadsort_dev__/sql/reset', { method: 'POST' })
+          .then((res) => {
+            if (!res.ok) throw new Error('Reset failed');
+            showStageNotice('Temp SQLite DB reset to source file');
+            if (cardSourceMode === 'algorithm' && manifest && manifest.algorithmUrl) {
+              void fetchAlgorithmQueue(false);
+            }
+          })
+          .catch(() => showStageNotice('Failed to reset SQLite DB'));
+      });
+
       radiusRange.addEventListener('input', () => {
         const px = Number(radiusRange.value);
         radiusValueText.textContent = px + 'px';
@@ -2607,6 +3190,17 @@ export function renderWorkbenchHtml() {
         hostConfig.hapticsEnabled = !hostConfig.hapticsEnabled;
         persistConfig();
         syncHapticsButton();
+      });
+
+      queueLimitInput.addEventListener('change', () => {
+        const limit = Math.max(1, Math.min(50, Math.round(Number(queueLimitInput.value) || 5)));
+        hostConfig.queueLimit = limit;
+        queueLimitInput.value = String(limit);
+        queueLimitText.textContent = String(limit);
+        persistConfig();
+        if (cardSourceMode === 'algorithm' && manifest && manifest.algorithmUrl) {
+          void fetchAlgorithmQueue(false);
+        }
       });
 
       latencyInput.addEventListener('input', () => {
@@ -2655,6 +3249,7 @@ export function renderWorkbenchHtml() {
           persistConfig();
           deckStateError.textContent = '';
           syncDeckStateKeysSummary();
+          pushStateToAlgorithmWorker();
           if (mountedFrames.settings) {
             postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
           }
@@ -2667,6 +3262,7 @@ export function renderWorkbenchHtml() {
         hostConfig.deckState = Object.assign({}, (manifest && manifest.metadata && manifest.metadata.baseState) || {});
         persistConfig();
         syncDeckStateEditor();
+        pushStateToAlgorithmWorker();
         if (mountedFrames.settings) {
           postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
         }
@@ -2689,6 +3285,8 @@ export function renderWorkbenchHtml() {
         hostConfig = {
           muted: false,
           hapticsEnabled: true,
+          sqlMode: manifest && manifest.sqliteEngine ? 'sqlite' : 'mock',
+          queueLimit: 5,
           rpcLatencyMs: 0,
           cardWidth: 390,
           cardHeight: 620,
@@ -2703,7 +3301,9 @@ export function renderWorkbenchHtml() {
         };
         syncSettingsTabInputs();
         pushStylesheetToServerAndFrames();
-        renderCardStage();
+        pushStateToAlgorithmWorker();
+        if (cardSourceMode === 'algorithm' && manifest && manifest.algorithmUrl) void fetchAlgorithmQueue(false);
+        else renderCardStage();
         if (mountedFrames.settings) {
           postToFrame('settings', { action: 'state', payload: buildSettingsStatePayload() });
         }
@@ -2755,23 +3355,31 @@ export function renderWorkbenchHtml() {
           const target = composerTargetSelect.value;
           const targets = target === 'all' ? ['front', 'back', 'settings'] : [target];
           targets.forEach((key) => {
-            if (mountedFrames[key]) {
-              postToFrame(key, { action: action, payload: payload });
-            }
+            if (mountedFrames[key]) postToFrame(key, { action: action, payload: payload });
           });
         } catch (err) {
           composerError.textContent = err instanceof Error ? err.message : String(err);
         }
       });
 
-      // Live manifest updates via Server-Sent Events when files are added/removed
+      // Live updates via Server-Sent Events (manifest, algorithm edits, DB changes)
       try {
         const sse = new EventSource('/__quadsort_dev__/events');
         sse.onmessage = (ev) => {
           try {
             const data = JSON.parse(ev.data);
-            if (data && data.type === 'manifest') {
+            if (!data) return;
+            if (data.type === 'manifest') {
               void loadManifest(true);
+            } else if (data.type === 'algorithm' && manifest && manifest.algorithmUrl) {
+              startAlgorithmWorker();
+              if (cardSourceMode === 'algorithm') void fetchAlgorithmQueue(true);
+              showStageNotice('Algorithm reloaded (' + (data.file || 'edited') + ')');
+            } else if (data.type === 'database') {
+              if (cardSourceMode === 'algorithm' && manifest && manifest.algorithmUrl) {
+                void fetchAlgorithmQueue(false);
+              }
+              showStageNotice('Database reloaded');
             }
           } catch {}
         };

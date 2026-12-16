@@ -13,6 +13,7 @@ import { buildSharedStylesheetCss, DEFAULT_SHARED_THEME_PRESET, SHARED_STYLE_ELE
 import { parseDeckMetadataJson } from './metadata.js';
 import { discoverAlgorithmEntry, discoverDatabaseFile, discoverMediaDir, discoverModelGroups, discoverModelsDirOptional, discoverSettingsDir, discoverSettingsEntry, IGNORED_DIRS, IGNORED_FILES, isDirectory, isFile, loadProjectViteConfig, loadQuadsortConfig, mergeViteOptions, resolveAndLoadVite, toPosix, } from './project.js';
 import { renderWorkbenchHtml } from './dev-ui.js';
+import { openDevSqliteSession, } from './dev-sqlite.js';
 const EXTERNAL_URL_RE = /^(https?:|data:|javascript:|mailto:|blob:|file:|\/\/)/i;
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -280,7 +281,7 @@ async function listMediaFiles(mediaDir) {
     await walk(mediaDir);
     return results;
 }
-async function scanDevManifest(rootDir, config) {
+async function scanDevManifest(rootDir, config, sqliteEngine) {
     const warnings = [];
     // Metadata
     let metadata = null;
@@ -382,7 +383,9 @@ async function scanDevManifest(rootDir, config) {
         mediaFiles,
         hasAlgorithm: Boolean(algorithmSource),
         algorithmSource,
+        algorithmUrl: algorithmSource ? `/${algorithmSource}` : null,
         databaseName,
+        sqliteEngine,
         warnings,
     };
 }
@@ -479,15 +482,33 @@ export async function startDevServer(options = {}) {
         tokens: { ...DEFAULT_SHARED_THEME_PRESET.tokens },
         customCss: '',
     });
+    // Open safe temporary copy of the deck's SQLite DB (if present) for live algorithm + settings queries
+    let sqliteSession = null;
+    let sqliteSourcePath = null;
+    try {
+        sqliteSourcePath = await discoverDatabaseFile(rootDir, config, []);
+        sqliteSession = await openDevSqliteSession(sqliteSourcePath);
+    }
+    catch {
+        // Deck may not have a SQLite DB yet while prototyping
+    }
+    let algorithmRelPath = null;
+    try {
+        const algoAbs = await discoverAlgorithmEntry(rootDir, config);
+        algorithmRelPath = toPosix(path.relative(rootDir, algoAbs));
+    }
+    catch {
+        // Optional while prototyping
+    }
     const sseClients = new Set();
     let manifestBroadcastTimer = null;
-    const broadcastManifestChange = (changedFile) => {
+    const broadcastSseEvent = (type, changedFile) => {
         if (manifestBroadcastTimer)
             clearTimeout(manifestBroadcastTimer);
         manifestBroadcastTimer = setTimeout(() => {
             manifestBroadcastTimer = null;
             const payload = JSON.stringify({
-                type: 'manifest',
+                type,
                 file: changedFile ? toPosix(path.relative(rootDir, changedFile)) : undefined,
                 at: Date.now(),
             });
@@ -535,7 +556,7 @@ export async function startDevServer(options = {}) {
                         rel.endsWith('.html') ||
                         rel.startsWith('media/') ||
                         rel.startsWith('public/media/')) {
-                        broadcastManifestChange(filePath);
+                        broadcastSseEvent('manifest', filePath);
                     }
                 };
                 server.watcher.on('add', handleFsChange);
@@ -543,7 +564,21 @@ export async function startDevServer(options = {}) {
                 server.watcher.on('change', (filePath) => {
                     const rel = toPosix(path.relative(rootDir, filePath));
                     if (rel === 'metadata.json') {
-                        broadcastManifestChange(filePath);
+                        broadcastSseEvent('manifest', filePath);
+                    }
+                    else if (algorithmRelPath &&
+                        (rel === algorithmRelPath ||
+                            (!rel.startsWith('models/') &&
+                                !rel.startsWith('src/models/') &&
+                                !rel.startsWith('settings/') &&
+                                !rel.startsWith('src/settings/') &&
+                                /\.(ts|mts|js|mjs)$/i.test(rel)))) {
+                        broadcastSseEvent('algorithm', filePath);
+                    }
+                    else if (sqliteSourcePath && path.resolve(filePath) === path.resolve(sqliteSourcePath)) {
+                        void sqliteSession?.reset().then(() => {
+                            broadcastSseEvent('database', filePath);
+                        });
                     }
                 });
             }
@@ -559,7 +594,7 @@ export async function startDevServer(options = {}) {
                     return;
                 }
                 if (req.method === 'GET' && pathname === '/__quadsort_dev__/manifest') {
-                    void scanDevManifest(rootDir, config)
+                    void scanDevManifest(rootDir, config, sqliteSession?.engine ?? null)
                         .then((manifest) => {
                         res.statusCode = 200;
                         res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -567,6 +602,72 @@ export async function startDevServer(options = {}) {
                         res.end(JSON.stringify(manifest));
                     })
                         .catch((err) => {
+                        res.statusCode = 500;
+                        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                        res.end(JSON.stringify({
+                            error: err instanceof Error ? err.message : String(err),
+                        }));
+                    });
+                    return;
+                }
+                if (req.method === 'POST' && pathname === '/__quadsort_dev__/sql') {
+                    void readRequestBody(req)
+                        .then((body) => {
+                        if (!sqliteSession) {
+                            res.statusCode = 503;
+                            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                            res.end(JSON.stringify({
+                                error: sqliteSourcePath
+                                    ? 'No SQLite engine available in this Node.js runtime (use Node 22.5+ or switch to Mock SQL Rules in Host & Theme).'
+                                    : 'No .sqlite / .db file found in deck root.',
+                            }));
+                            return;
+                        }
+                        try {
+                            const parsed = JSON.parse(body);
+                            if (typeof parsed.sql !== 'string' || !parsed.sql.trim()) {
+                                res.statusCode = 400;
+                                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                                res.end(JSON.stringify({ error: 'SQL query string is required.' }));
+                                return;
+                            }
+                            const methodRaw = typeof parsed.method === 'string' ? parsed.method : 'all';
+                            const method = methodRaw === 'run' || methodRaw === 'get' || methodRaw === 'values'
+                                ? methodRaw
+                                : 'all';
+                            const params = Array.isArray(parsed.params) ? parsed.params : [];
+                            const rows = sqliteSession.query(parsed.sql, params, method);
+                            res.statusCode = 200;
+                            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                            res.end(JSON.stringify({ rows }));
+                        }
+                        catch (err) {
+                            res.statusCode = 400;
+                            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                            res.end(JSON.stringify({
+                                error: err instanceof Error ? err.message : String(err),
+                            }));
+                        }
+                    })
+                        .catch(() => {
+                        res.statusCode = 400;
+                        res.end('Bad request');
+                    });
+                    return;
+                }
+                if (req.method === 'POST' && pathname === '/__quadsort_dev__/sql/reset') {
+                    void (async () => {
+                        if (!sqliteSession) {
+                            res.statusCode = 404;
+                            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                            res.end(JSON.stringify({ error: 'No SQLite session active.' }));
+                            return;
+                        }
+                        await sqliteSession.reset();
+                        res.statusCode = 200;
+                        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                        res.end(JSON.stringify({ ok: true }));
+                    })().catch((err) => {
                         res.statusCode = 500;
                         res.setHeader('Content-Type', 'application/json; charset=utf-8');
                         res.end(JSON.stringify({
@@ -679,6 +780,10 @@ export async function startDevServer(options = {}) {
             if (manifestBroadcastTimer) {
                 clearTimeout(manifestBroadcastTimer);
                 manifestBroadcastTimer = null;
+            }
+            if (sqliteSession) {
+                await sqliteSession.close();
+                sqliteSession = null;
             }
             await viteServer.close();
         },

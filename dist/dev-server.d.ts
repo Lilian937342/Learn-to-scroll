@@ -44,7 +44,9 @@ export interface DevDeckManifest {
     mediaFiles: string[];
     hasAlgorithm: boolean;
     algorithmSource: string | null;
+    algorithmUrl: string | null;
     databaseName: string | null;
+    sqliteEngine: 'node:sqlite' | 'sql.js' | null;
     warnings: string[];
 }
 export interface StartedDevServer {
