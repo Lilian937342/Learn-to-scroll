@@ -305,6 +305,11 @@ export function createCardBridge<
   };
 
   window.addEventListener('message', handleMessage);
+  try {
+    window.parent?.postMessage({ action: 'bridgeReady', payload: { bridge: 'card' } }, '*');
+  } catch {
+    // Ignore cross-origin / standalone window errors
+  }
 
   const requestHost = async <T = unknown>(
     action: string,
@@ -702,6 +707,11 @@ export function createSettingsBridge<
   };
 
   window.addEventListener('message', handleMessage);
+  try {
+    window.parent?.postMessage({ action: 'bridgeReady', payload: { bridge: 'settings' } }, '*');
+  } catch {
+    // Ignore cross-origin / standalone window errors
+  }
 
   const requestHost = async <T = unknown>(
     action: string,
