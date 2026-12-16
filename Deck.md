@@ -34,7 +34,8 @@ The SDK is structured as an installable npm package (`@quadsort/deck-sdk`) expos
 - `@quadsort/deck-sdk` (or `@quadsort/deck-sdk/iframe`) — Typed iframe bridges for card templates (`createCardBridge`) and `/settings` dashboards (`createSettingsBridge`).
 - `@quadsort/deck-sdk` (or `@quadsort/deck-sdk/config`) — `defineDeckConfig()` helper and TypeScript types for `quadsort.config.ts`.
 - `@quadsort/deck-sdk/build` — Programmatic Node.js `buildDeck()`, `validateBuiltDeck()`, and `packageDeckZip()` APIs.
-- `quadsort-deck` CLI binary — Compiles any deck source project into `dist-deck/` and `deck.zip`.
+- `@quadsort/deck-sdk/dev` — Programmatic Node.js `startDevServer()` API.
+- `quadsort-deck` CLI binary — `quadsort-deck dev` (interactive 3-tab workbench with HMR) and `quadsort-deck build` (`dist-deck/` + `deck.zip`).
 
 ### Validation Rules on `.zip` Import
 - **Required**: `metadata.json`, `algorithm.js`, one `.sqlite`/`.sqlite3`/`.db` file at the deck root, and a `models/` directory containing at least one file.
@@ -643,6 +644,7 @@ Then install `vite` and whichever framework/CSS plugins your deck uses:
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "quadsort-deck dev",
     "build": "quadsort-deck build"
   },
   "dependencies": {
@@ -734,7 +736,34 @@ npx quadsort-deck build --no-zip --no-minify
 3. **Built-in Quadsort Validation**: Verifies `metadata.json` schema, standalone `algorithm.js`, root `.sqlite`/`.db` presence, `models/` entries, and every HTML `<script>`/`<link>` path before writing `deck.zip`.
 4. **Clean `deck.zip` Packaging**: Writes POSIX-normalized paths at the archive root, ignores `.DS_Store`/`Thumbs.db`/`__MACOSX`, deflates code/DB files, and stores already-compressed media files efficiently.
 
-### Rapid Testing with a Local Dev Server
+### Interactive Development Workbench (`quadsort-deck dev`)
+
+Run `quadsort-deck dev` (or `npm run dev`) to launch a local Vite-powered developer workbench using the **exact same folder architecture** (`metadata.json`, `src/models/**`, `src/settings/`, `media/`, and your `vite.config.ts` / `quadsort.config.ts`):
+
+```bash
+# Start workbench at http://localhost:4173/ with live HMR
+npx quadsort-deck dev
+
+# Custom port, LAN host, or auto-open browser
+npx quadsort-deck dev ./my-deck --port 4200 --host 0.0.0.0 --open
+```
+
+| Dev Flag | Default | Description |
+| --- | --- | --- |
+| `[rootDir]` | `.` (cwd) | Root directory of the deck source project. |
+| `--port, -p <num>` | `4173` | Port for the Vite dev server and workbench UI. |
+| `--host [addr]` | `localhost` | Interface to bind (`--host` without value binds `0.0.0.0`). |
+| `--open` | `false` | Automatically open the workbench in your browser. |
+| `--config, -c <file>` | auto-detected | Explicit path to `quadsort.config.{ts,mjs,js,cjs}`. |
+
+The workbench renders your card and dashboard entries inside iframes **identically to Quadsort**—with `<base href>` pointing to `media/`, `#quadsort-shared-theme` injected at the top of `<head>`, flip-tap and touch-drag relay helpers, and **full Vite HMR** (React Fast Refresh, Vue SFC HMR, Svelte HMR, Tailwind live updates):
+
+1. **Cards tab**: Switch between every discovered model under `models/**`, test interactive 3D flips and pointer drag-out swipes (or inspect Front + Back side by side), edit per-model mock `card.data` & `card.state` JSON on the fly, and simulate swipe ratings (`1–4`).
+2. **Dashboard tab**: Run your `settings/` (or `dashboard/`) webapp with live persisted `state` updates (`getState`, `updateState`, `patchState`), `refreshQueue`, and configurable mock SQL responses (`settings.sql.*`).
+3. **Host & Theme tab**: Live-edit the shared stylesheet (4 Quadsort presets, all 12 `--qs-*` color tokens, corner radius, and Custom CSS synced without reloading iframes), toggle host audio mute (`volume` events), toggle haptics, configure simulated RPC latency, customize card viewport size, edit persisted deck `state`, and define regex-matched mock SQL rules.
+4. **Bridge Console (docked beside iframes)**: Live inspector of every incoming/outgoing `postMessage` and RPC response with filtering, expandable JSON payloads, and a **Send** composer to inject custom host events into any iframe.
+
+### Rapid Testing with Quadsort's Dev Server Panel
 1. Build unpacked output: `npx quadsort-deck build --no-zip`
 2. Serve `dist-deck/` with any static HTTP server exposing directory listings (e.g., `npx http-server ./dist-deck -p 8081 --cors` or `python3 -m http.server 8081`).
 3. In Quadsort, open **Decks → Dev server testing**, enter your server URL, click **Pull from server**, and click **Start test session** (or **Dashboard** to test `/settings`).

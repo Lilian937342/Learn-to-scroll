@@ -32,6 +32,10 @@
     "./build": {
       "types": "./dist/builder.d.ts",
       "import": "./dist/builder.js"
+    },
+    "./dev": {
+      "types": "./dist/dev-server.d.ts",
+      "import": "./dist/dev-server.js"
     }
   },
   "files": [
