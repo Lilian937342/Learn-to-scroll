@@ -202,7 +202,8 @@ async function resolveAndLoadVite(rootDir: string): Promise<ViteModuleLike | nul
   }
 
   try {
-    const mod = (await import('vite')) as ViteModuleLike;
+    const viteSpecifier = 'vite';
+    const mod = (await import(viteSpecifier)) as ViteModuleLike;
     if (typeof mod.build === 'function') return mod;
   } catch {
     // Vite not installed
