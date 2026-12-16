@@ -1,0 +1,100 @@
+name: Publish Deck SDK Branch
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'deck-sdk/**'
+      - '.github/workflows/publish-sdk-branch.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-sdk-branch
+  cancel-in-progress: false
+
+jobs:
+  publish-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install and build @quadsort/deck-sdk
+        working-directory: deck-sdk
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          chmod +x dist/cli.js
+
+      - name: Stage standalone SDK package
+        id: stage
+        run: |
+          STAGE_DIR="${RUNNER_TEMP}/quadsort-deck-sdk-stage"
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}"
+
+          cp deck-sdk/package.json "${STAGE_DIR}/package.json"
+          cp deck-sdk/Deck.md "${STAGE_DIR}/Deck.md"
+          cp -R deck-sdk/dist "${STAGE_DIR}/dist"
+          if [ -f LICENSE ]; then
+            cp LICENSE "${STAGE_DIR}/LICENSE"
+          fi
+          chmod +x "${STAGE_DIR}/dist/cli.js"
+
+          SDK_VERSION=$(node -p "JSON.parse(require('fs').readFileSync('deck-sdk/package.json', 'utf8')).version")
+          SOURCE_SHA=$(git rev-parse --short HEAD)
+
+          echo "stage_dir=${STAGE_DIR}" >> "$GITHUB_OUTPUT"
+          echo "version=${SDK_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish only deck-sdk to the sdk branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STAGE_DIR: ${{ steps.stage.outputs.stage_dir }}
+          SDK_VERSION: ${{ steps.stage.outputs.version }}
+          SOURCE_SHA: ${{ steps.stage.outputs.source_sha }}
+        run: |
+          PUBLISH_DIR="${RUNNER_TEMP}/quadsort-deck-sdk-git"
+          rm -rf "${PUBLISH_DIR}"
+          mkdir -p "${PUBLISH_DIR}"
+          cd "${PUBLISH_DIR}"
+
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if git ls-remote --exit-code --heads origin sdk >/dev/null 2>&1; then
+            git fetch --depth=1 origin sdk
+            git checkout -B sdk origin/sdk
+            git rm -rf --ignore-unmatch .
+          else
+            git checkout --orphan sdk
+          fi
+
+          cp -R "${STAGE_DIR}"/. .
+          chmod +x dist/cli.js
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No changes in built @quadsort/deck-sdk; skipping branch push."
+          else
+            git commit -m "chore(sdk): publish @quadsort/deck-sdk v${SDK_VERSION} (${SOURCE_SHA})"
+            git push origin HEAD:refs/heads/sdk
+          fi
+
+          TAG_NAME="sdk-v${SDK_VERSION}"
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG_NAME}" >/dev/null 2>&1; then
+            git tag -a "${TAG_NAME}" -m "@quadsort/deck-sdk v${SDK_VERSION}"
+            git push origin "refs/tags/${TAG_NAME}"
+          fi

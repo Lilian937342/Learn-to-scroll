@@ -625,7 +625,17 @@ my-deck/
 
 ### Setup (`package.json`)
 
-Install `@quadsort/deck-sdk`, `vite`, and whichever framework/CSS plugins your deck uses:
+Install `@quadsort/deck-sdk` directly from this repository's `sdk` branch (automatically built and published with only the SDK package—excluding the main Quadsort app):
+
+```bash
+# Always pull the latest built SDK from the `sdk` branch
+npm install github:<owner>/<repo>#sdk
+
+# Or pin an immutable release tag matching deck-sdk/package.json's version
+npm install github:<owner>/<repo>#sdk-v0.1.0
+```
+
+Then install `vite` and whichever framework/CSS plugins your deck uses:
 
 ```json
 {
@@ -636,7 +646,7 @@ Install `@quadsort/deck-sdk`, `vite`, and whichever framework/CSS plugins your d
     "build": "quadsort-deck build"
   },
   "dependencies": {
-    "@quadsort/deck-sdk": "^0.1.0",
+    "@quadsort/deck-sdk": "github:<owner>/<repo>#sdk",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
