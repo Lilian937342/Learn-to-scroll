@@ -1,6 +1,11 @@
 import { updateSubjectStateJson } from '@/db/repositories/subjects';
 import { LocalDatabase, type LocalSqlMethod } from '@/services/localDatabase';
 import { requestHandler, toPlainClone } from '@/services/requestHandler';
+import {
+  getVolumeState,
+  onVolumeMuteChange,
+  type VolumeStatePayload,
+} from '@/services/volumeState';
 import type { ReviewRating } from '@/types/card';
 
 export type { ReviewRating };
@@ -100,6 +105,7 @@ export class AlgorithmBridge {
   private restartCount = 0;
   private reloadPromise: Promise<void> | null = null;
   private stateSnapshot: Record<string, unknown>;
+  private unsubscribeVolume: (() => void) | null = null;
 
   database: LocalDatabase | null = null;
   rootPath: string | null = null;
@@ -129,7 +135,22 @@ export class AlgorithmBridge {
     this.onWorkerError = options.onWorkerError;
     this.onStateUpdated = options.onStateUpdated;
 
+    this.unsubscribeVolume = onVolumeMuteChange((payload) => {
+      this.notifyVolumeChange(payload);
+    });
+
     this.spawnWorker();
+  }
+
+  private notifyVolumeChange(payload: VolumeStatePayload): void {
+    if (!this.worker || this.status === 'disposed') return;
+    this.worker.postMessage(
+      toPlainClone({
+        action: 'volume',
+        event: 'volume',
+        payload: { muted: payload.muted },
+      }),
+    );
   }
 
   private readonly boundMessageListener = (event: MessageEvent) => {
@@ -404,6 +425,18 @@ export class AlgorithmBridge {
         return;
       }
 
+      case 'volume':
+      case 'getVolume':
+      case 'volume:get': {
+        const volumePayload = getVolumeState();
+        if (requestId) {
+          this.replyToWorker(requestId, volumePayload);
+        } else {
+          this.notifyVolumeChange(volumePayload);
+        }
+        return;
+      }
+
       default:
         if (requestId) {
           this.replyToWorker(requestId, null, `Unsupported bridge action "${action}"`);
@@ -512,6 +545,8 @@ export class AlgorithmBridge {
 
   dispose(): void {
     this.status = 'disposed';
+    this.unsubscribeVolume?.();
+    this.unsubscribeVolume = null;
     this.teardownWorkerInstance();
     void this.database?.close();
   }

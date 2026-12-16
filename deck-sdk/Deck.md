@@ -28,10 +28,13 @@ deck_root/
     └── *.js
 ```
 
-### SDK Source Files (`src/`)
-- `src/algorithm-bridge.ts` — Typed Web Worker bridge (`createWorkerBridge`, `createSqlProxy`, Drizzle `sqlite-proxy` adapter).
-- `src/iframe-bridge.ts` — Typed iframe bridges for card templates (`createCardBridge`) and `/settings` dashboards (`createSettingsBridge`).
-- `src/index.ts` — Barrel re-export of all worker and iframe bridge helpers and TypeScript types.
+### Installing `@quadsort/deck-sdk`
+The SDK is structured as an installable npm package (`@quadsort/deck-sdk`) exposing:
+- `@quadsort/deck-sdk` (or `@quadsort/deck-sdk/algorithm`) — Typed Web Worker bridge (`createWorkerBridge`, `createSqlProxy`, Drizzle `sqlite-proxy` adapter).
+- `@quadsort/deck-sdk` (or `@quadsort/deck-sdk/iframe`) — Typed iframe bridges for card templates (`createCardBridge`) and `/settings` dashboards (`createSettingsBridge`).
+- `@quadsort/deck-sdk` (or `@quadsort/deck-sdk/config`) — `defineDeckConfig()` helper and TypeScript types for `quadsort.config.ts`.
+- `@quadsort/deck-sdk/build` — Programmatic Node.js `buildDeck()`, `validateBuiltDeck()`, and `packageDeckZip()` APIs.
+- `quadsort-deck` CLI binary — Compiles any deck source project into `dist-deck/` and `deck.zip`.
 
 ### Validation Rules on `.zip` Import
 - **Required**: `metadata.json`, `algorithm.js`, one `.sqlite`/`.sqlite3`/`.db` file at the deck root, and a `models/` directory containing at least one file.
@@ -94,7 +97,7 @@ The worker bridge exposes a built-in `bridge.sql` proxy (also available standalo
 ```ts
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as schema from './schema';
-import { createWorkerBridge } from './algorithm-bridge';
+import { createWorkerBridge } from '@quadsort/deck-sdk';
 
 const bridge = createWorkerBridge({ /* handlers */ });
 const db = drizzle(bridge.sql.drizzleCallback, { schema });
@@ -166,6 +169,17 @@ Use `src/algorithm-bridge.ts` to handle the messaging protocol safely.
    }
    ```
 
+5. **`volume`** (push notification — no response expected)
+   Sent **only when the host transitions between muted (`true`) and unmuted/sound (`false`)**. The exact numeric volume level is intentionally never exposed.
+   ```ts
+   {
+     action: 'volume',
+     payload: {
+       muted: boolean, // true = muted, false = sound enabled
+     }
+   }
+   ```
+
 #### Worker → Host (via `bridge.requestHost`)
 
 Every outgoing message from the worker must include `bridge: bridgeId` (handled automatically by `createWorkerBridge`, which waits for `ready` before sending).
@@ -175,6 +189,7 @@ Every outgoing message from the worker must include `bridge: bridgeId` (handled 
 | `'sql'` | `{ sql: string, params?: unknown[], method?: 'run' \| 'all' \| 'get' \| 'values' }` | Rows (`unknown[][]`, `unknown[]`, or `[]`) |
 | `'updateState'` / `'setState'` | `{ state: Record<string, unknown> }` | `{ ok: true, state }` |
 | `'patchState'` | `{ patch: Record<string, unknown> }` | `{ ok: true, state }` |
+| `'volume'` / `'getVolume'` | `{}` | `{ muted: boolean }` |
 
 #### RPC Response & Error Envelope
 - **Success**: `{ action: 'response', requestId, payload, bridge }`
@@ -183,7 +198,7 @@ Every outgoing message from the worker must include `bridge: bridgeId` (handled 
 ### Complete `algorithm.js` Example
 
 ```ts
-import { createWorkerBridge, type DeckCard } from './algorithm-bridge';
+import { createWorkerBridge, type DeckCard } from '@quadsort/deck-sdk';
 
 interface DeckState {
   dailyNewLimit: number;
@@ -198,6 +213,11 @@ const bridge = createWorkerBridge<DeckState>({
     console.log('Deck state updated:', state);
   },
 
+  onVolume({ muted }) {
+    // Fires ONLY when switching between muted (true) and sound (false)
+    console.log('Host audio muted:', muted);
+  },
+
   async onUrgency() {
     const row = await bridge.sql.get('SELECT COUNT(*) FROM cards WHERE due_at <= ?', [Date.now()]);
     const dueCount = Number(row?.[0] ?? 0);
@@ -205,6 +225,7 @@ const bridge = createWorkerBridge<DeckState>({
   },
 
   async onQueue({ limit = 3 }) {
+    const { muted } = await bridge.getVolume(); // Query current mute state on demand
     const rows = await bridge.sql.all(
       'SELECT id, front, back, audio, reps, model FROM cards ORDER BY due_at ASC LIMIT ?',
       [limit],
@@ -223,7 +244,7 @@ const bridge = createWorkerBridge<DeckState>({
       },
       state: {
         reps: Number(row[4] || 0),
-        autoPlayAudio: Boolean(deckState.autoPlayAudio),
+        autoPlayAudio: Boolean(deckState.autoPlayAudio) && !muted,
       },
     }));
 
@@ -282,10 +303,10 @@ Cards render inside sandboxed iframes:
      ```
    - Dynamic `fetch('clips/interval-5th.mp3')` or `new Audio('clips/interval-5th.mp3')` inside your scripts also resolve against `media/` automatically.
 
-### Using `src/iframe-bridge.ts` in Cards
+### Using `@quadsort/deck-sdk` in Cards
 
 ```ts
-import { createCardBridge } from './iframe-bridge';
+import { createCardBridge } from '@quadsort/deck-sdk';
 
 interface CardData {
   front: string;
@@ -299,17 +320,26 @@ interface CardState {
 }
 
 const card = createCardBridge<CardData, CardState>({
-  onState({ data, state, side }) {
+  async onState({ data, state, side }) {
     document.getElementById('front')!.textContent = data.front;
     const backEl = document.getElementById('back');
     if (backEl) backEl.textContent = data.back;
 
     if (side === 'front' && state.autoPlayAudio && data.audio) {
-      new Audio(data.audio).play().catch(() => {});
+      const { muted } = await card.getVolume();
+      if (!muted) {
+        new Audio(data.audio).play().catch(() => {});
+      }
     }
   },
   onFlipped({ isFlipped }) {
     console.log('Card is now showing:', isFlipped ? 'back' : 'front');
+  },
+  onVolume({ muted }) {
+    // Fires ONLY when host switches between muted and sound
+    document.querySelectorAll('audio, video').forEach((el) => {
+      (el as HTMLMediaElement).muted = muted;
+    });
   },
 });
 
@@ -356,6 +386,10 @@ document.querySelectorAll<HTMLButtonElement>('[data-rating]').forEach((btn) => {
 | `card.startDrag(eventOrPos)` | `dragStart` (`{ x, y, pointerId?, pointerType? }`) | Starts a card swipe drag from inside the iframe; the host takes over `pointermove` and `pointerup` tracking immediately. Use `touch-action: none` on draggable regions. |
 | `card.bindDragHandle(el, opts?)` | `dragStart` | Convenience helper that sets `touch-action: none` and forwards `pointerdown` on `el` to `card.startDrag`. |
 | `card.haptic(input?)` | `haptic` (`{ type, style?, notificationType?, duration? }`) | Triggers native Capacitor Haptics on mobile (`light`, `medium`, `heavy`, `success`, `warning`, `error`, `selection`, or `{ type: 'vibrate', duration }`), respecting the user's haptics setting. |
+| `card.getVolume()` | `volume` / `getVolume` | Queries the host's current audio mute state (`Promise<{ muted: boolean }>`). Exact numeric volume is never exposed. |
+| `card.onVolume(fn)` | incoming `volume` | Subscribes to mute state transitions (fires **only** when switching between muted and sound). |
+| `card.getStylesheet()` | `stylesheet` / `getStylesheet` | Fetches the active shared stylesheet (`{ presetId, tokens, customCss, css }`). |
+| `card.onStylesheet(fn)` | incoming `stylesheet` | Subscribes to live shared stylesheet updates whenever the user edits colors/CSS in Settings. |
 | `card.updateEndState(endState, summary?)` | `updateState` | Merges `endState` into `card.endState` (sent to `algorithm.js` on review) and sets optional short bucket `summary`. |
 | `card.sort(ratingOrDir)` | `sort` | Animates the card off the pile and triggers review (`1 \| 2 \| 3 \| 4` or `'left' \| 'down' \| 'right' \| 'up'`). |
 | `card.review({ rating?, direction?, endState?, autoSwipe? })` | `review` | Sends a review directly to `algorithm.js` (set `autoSwipe: true` to also swipe the card away). |
@@ -409,6 +443,11 @@ If you are not using `iframe-bridge.ts`, you can post events directly via `windo
    window.parent.postMessage({ action: 'haptic', payload: { type: 'vibrate', duration: 35 } }, '*');
    ```
 
+4. **Volume / Mute state (`volume` / `getVolume`)**
+   Available in **algorithm workers**, **card iframes**, and **`/settings` dashboards**.
+   - **Pull (ask current state)**: Send `{ action: 'volume', requestId, payload: {} }` (plus `bridge: bridgeId` in workers or `card: cardId` in cards). Host replies `{ muted: boolean }`.
+   - **Push (listen for transitions)**: Host automatically sends `{ action: 'volume', payload: { muted: boolean } }` **only when switching between muted (`true`) and sound (`false`)**—exact numeric volume levels are never sent.
+
 ---
 
 ## 6. Deck Dashboard / Settings (`settings/` or `dashboard/`)
@@ -417,10 +456,10 @@ An optional full-screen webapp placed in `settings/` (preferred) or `dashboard/`
 
 Unlike card iframes, the settings webapp allows natural scrolling and has direct access to both the deck's persisted `state` in the host database **and** the deck's local `.sqlite` database.
 
-### Using `src/iframe-bridge.ts` in `/settings`
+### Using `@quadsort/deck-sdk` in `/settings`
 
 ```ts
-import { createSettingsBridge } from './iframe-bridge';
+import { createSettingsBridge } from '@quadsort/deck-sdk';
 
 interface DeckState {
   dailyNewLimit: number;
@@ -463,18 +502,234 @@ document.getElementById('saveBtn')!.addEventListener('click', async () => {
 | `settings.sql` | Direct SQL proxy (`run`, `all`, `get`, `values`, `drizzleCallback`) against the deck's `.sqlite` database. |
 | `settings.refreshQueue()` | Refreshes the active card queue if this deck is currently on screen. |
 | `settings.haptic(input?)` | Triggers native mobile haptic feedback (`light`, `medium`, `heavy`, `success`, `warning`, `error`, `selection`, or `{ type: 'vibrate', duration }`). |
+| `settings.getVolume()` / `settings.onVolume(fn)` | Queries current `{ muted: boolean }` state and subscribes to muted ↔ sound transitions. |
+| `settings.getStylesheet()` / `settings.onStylesheet(fn)` | Reads or subscribes to live updates of the host's shared stylesheet and design tokens. |
 
 ---
 
-## 7. Development & Packaging Workflow
+## 7. Shared Editable Stylesheet & Visual Coherence
+
+To keep deck cards and `/settings` dashboards visually coherent with the main Quadsort app (including light/dark presets and user-customized colors), Quadsort maintains a **single shared stylesheet** editable by the user under **Settings → Appearance and shared stylesheet**.
+
+### How Injection & Live Updates Work
+1. **Automatic injection**: Before your deck's own `<link>` and `<style>` tags, the host injects `<style id="quadsort-shared-theme">` into `<head>` (immediately after `<base>`) and tags `<html>` with `data-qs-context="card"` or `data-qs-context="settings"`.
+2. **Cascade-friendly**: Because the shared stylesheet appears first in `<head>`, your deck inherits matching background, text, font, and color tokens automatically while remaining free to override any selector in its own CSS.
+3. **Zero-reload live sync**: Whenever the user switches theme presets, tweaks colors/radius, or edits Custom CSS in Settings, the host updates `<style id="quadsort-shared-theme">` live inside every mounted card and `/settings` iframe automatically—even if the deck does not use `iframe-bridge.ts`.
+
+### Available CSS Custom Properties (`:root`)
+
+| CSS Variable | Default (`Paper`) | Intended Use |
+| --- | --- | --- |
+| `--qs-bg` | `#F7F7F5` | Outer app / `/settings` canvas background |
+| `--qs-surface` | `#FFFFFF` | Card face & elevated panel surface |
+| `--qs-surface-muted` | `#F1F1ED` | Subtle inset panels, segmented controls, hover fills |
+| `--qs-border` | `#E5E5E0` | Hairline borders and dividers |
+| `--qs-text` | `#141413` | Primary foreground ink |
+| `--qs-text-muted` | `#63635E` | Secondary captions, hints, metadata |
+| `--qs-accent` | `#141413` | Primary interactive accent / CTA background |
+| `--qs-accent-text` | `#FFFFFF` | Foreground ink on top of `--qs-accent` |
+| `--qs-danger` | `#B42318` | Destructive actions / "Again" (Rating 1) tone |
+| `--qs-warning` | `#B45309` | Caution / "Hard" (Rating 2) tone |
+| `--qs-success` | `#047857` | Correct / "Good" (Rating 3) tone |
+| `--qs-info` | `#1D4ED8` | Informational / "Easy" (Rating 4) tone |
+| `--qs-radius` | `16px` | Base panel/card corner radius (`--qs-radius-sm`, `--qs-radius-lg` derived automatically) |
+| `--qs-font-display` | `"Plus Jakarta Sans", ...` | Headings and card prompts |
+| `--qs-font-sans` | `"DM Sans", ...` | Body UI copy |
+| `--qs-font-mono` | `"JetBrains Mono", ...` | Metrics, shortcuts, code, phonetic/numeric readouts |
+
+### Optional Shared Utility Classes
+Decks can also opt into lightweight classes bundled in the shared stylesheet:
+- Surfaces & layout: `.qs-surface`, `.qs-surface-muted`, `.qs-card`, `.qs-panel`, `.qs-divider`
+- Typography: `.qs-heading`, `.qs-muted`, `.qs-mono`
+- Interactive controls (44px touch-safe): `.qs-btn`, `.qs-btn-primary`, `.qs-input`
+
+### Example Card CSS Using Shared Tokens
+
+```css
+body {
+  margin: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--qs-surface);
+  color: var(--qs-text);
+  font-family: var(--qs-font-sans);
+}
+
+.prompt {
+  font-family: var(--qs-font-display);
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--qs-text-muted);
+  font-size: 0.875rem;
+}
+
+.answer-box {
+  background: var(--qs-surface-muted);
+  border: 1px solid var(--qs-border);
+  border-radius: var(--qs-radius-sm);
+  padding: 12px 14px;
+}
+```
+
+### Programmatic Token Access (Canvas / SVG / Charts)
+If your card or `/settings` dashboard draws onto `<canvas>` or dynamic charts and needs raw hex values, use `getStylesheet()` or `onStylesheet()` (or `getComputedStyle(document.documentElement).getPropertyValue('--qs-accent')`):
+
+```ts
+const { tokens } = await card.getStylesheet();
+ctx.strokeStyle = tokens.accent;
+
+card.onStylesheet(({ tokens: nextTokens }) => {
+  redrawCanvas(nextTokens);
+});
+```
+
+---
+
+## 8. Building & Packaging with `@quadsort/deck-sdk`
+
+Instead of hand-wiring Rollup/esbuild configs and zipping files manually, use the `@quadsort/deck-sdk` npm package and its `quadsort-deck build` CLI. It works with **any frontend framework** (Vanilla TS/JS, React, Vue, Svelte, Solid, Preact, etc.) and CSS tooling (Tailwind CSS v4/v3, PostCSS, Sass, CSS Modules) by leveraging your project's own Vite plugins while automatically enforcing every Quadsort runtime constraint.
+
+### Recommended Deck Source Project Architecture
+
+```text
+my-deck/
+├── package.json                  # Standard npm project (vite, framework plugins, @quadsort/deck-sdk)
+├── metadata.json                 # Required — deck identity, version, and baseState
+├── database.sqlite               # Required — any *.sqlite, *.sqlite3, or *.db at root (or in db/)
+├── vite.config.ts                # Optional — standard Vite plugins (React, Vue, Svelte, Tailwind, aliases)
+├── quadsort.config.ts            # Optional — custom paths, zip name, hooks, or custom bundler
+├── media/                        # Optional — static assets copied verbatim to dist-deck/media/
+└── src/
+    ├── algorithm.ts              # Required — Web Worker entry (or algorithm.ts at root)
+    ├── models/                   # Required — each folder with an entry HTML becomes a card model
+    │   ├── flashcard/
+    │   │   ├── front.html        # Entry HTML (front.html, app.html, or index.html)
+    │   │   ├── front.tsx         # Imported via <script type="module" src="./front.tsx">
+    │   │   ├── back.html         # Optional — enables 2-sided 3D flip card
+    │   │   └── back.tsx
+    │   └── audio/
+    │       └── quiz/             # Arbitrary nesting supported!
+    │           ├── app.html
+    │           └── main.ts
+    └── settings/                 # Optional — full-page deck dashboard webapp
+        ├── index.html            # Entry HTML (index.html, app.html, or front.html)
+        └── main.tsx
+```
+
+> **Flat layout also supported**: If you prefer not to use a `src/` folder, place `algorithm.ts`, `models/`, and `settings/` directly at the project root—the builder auto-detects both layouts.
+
+### Setup (`package.json`)
+
+Install `@quadsort/deck-sdk`, `vite`, and whichever framework/CSS plugins your deck uses:
+
+```json
+{
+  "name": "my-quadsort-deck",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "quadsort-deck build"
+  },
+  "dependencies": {
+    "@quadsort/deck-sdk": "^0.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  }
+}
+```
+
+### Configuring Frameworks & Tailwind (`vite.config.ts` or `quadsort.config.ts`)
+
+Because `quadsort-deck build` resolves **your project's own installed `vite`**, you never have to worry about SDK version mismatches or hardcoded framework support:
+
+1. **Vanilla TS/JS/CSS**: Zero config required—just run `npx quadsort-deck build`.
+2. **Standard `vite.config.ts`** (recommended for React, Vue, Svelte, Tailwind, path aliases):
+   ```ts
+   // vite.config.ts
+   import { defineConfig } from 'vite';
+   import react from '@vitejs/plugin-react'; // or @vitejs/plugin-vue, @sveltejs/vite-plugin-svelte, etc.
+   import tailwindcss from '@tailwindcss/vite';
+
+   export default defineConfig({
+     plugins: [react(), tailwindcss()],
+   });
+   ```
+   `quadsort-deck build` automatically loads `plugins`, `resolve` (aliases), `css`, `define`, and `esbuild`/`oxc` options from `vite.config.{ts,mts,mjs,js}` while overriding `base`, output paths, and chunking rules for Quadsort compatibility.
+
+3. **Optional `quadsort.config.ts`** (for custom paths, hooks like seeding SQLite before build, inline Vite options, or non-Vite bundlers):
+   ```ts
+   // quadsort.config.ts
+   import { defineDeckConfig } from '@quadsort/deck-sdk';
+   import vue from '@vitejs/plugin-vue';
+   import tailwindcss from '@tailwindcss/vite';
+
+   export default defineDeckConfig({
+     outDir: 'dist-deck',
+     zipFile: 'deck.zip', // or 'my-deck.zip', or false to skip zipping
+     vite: {
+       plugins: [vue(), tailwindcss()],
+     },
+     hooks: {
+       async beforeBuild({ rootDir }) {
+         // Optional: generate or refresh database.sqlite right before packaging
+       },
+     },
+   });
+   ```
+
+4. **Using a Non-Vite Bundler (`bundler: 'custom'`)**:
+   If you prefer Webpack, Parcel, Rspack, or prebuilt static HTML, set `bundler: 'custom'` and provide a `customBuild({ rootDir, outDir, metadata, copyStaticAssets })` function in `quadsort.config.ts`. The CLI will still run full Quadsort compliance validation and package `deck.zip` for you.
+
+### Running the Build CLI
+
+```bash
+# Build current directory -> ./dist-deck/ and ./deck.zip
+npx quadsort-deck build
+
+# Build a specific deck directory with custom output options
+npx quadsort-deck build ./my-deck --out dist-deck --zip my-deck.zip
+
+# Build unpacked dist-deck/ only (skip .zip for fast dev-server iteration)
+npx quadsort-deck build --no-zip --no-minify
+```
+
+| CLI Flag | Default | Description |
+| --- | --- | --- |
+| `[rootDir]` | `.` (cwd) | Root directory of the deck source project. |
+| `--out, -o <dir>` | `dist-deck` | Output directory for the unpacked Quadsort deck. |
+| `--zip, -z <file>` | `deck.zip` | Output path for the importable `.zip` archive. |
+| `--no-zip` | `false` | Build `dist-deck/` only without writing a `.zip` file. |
+| `--config, -c <file>` | auto-detected | Explicit path to `quadsort.config.{ts,mjs,js,cjs}`. |
+| `--no-minify` | `false` | Keep readable unminified JS/CSS for debugging. |
+| `--quiet, -q` | `false` | Suppress non-error logs. |
+
+### What `quadsort-deck build` Guarantees Automatically
+1. **Standalone IIFE `algorithm.js`**: Bundles `src/algorithm.ts` (including `@quadsort/deck-sdk`, `drizzle-orm`, etc.) into a single self-contained IIFE file with zero external `import` statements, ready for Quadsort's `Blob` URL Web Worker.
+2. **Cross-platform self-contained card & settings bundles (Web + Native iOS/Android)**:
+   - Builds every discovered HTML entry under `models/**` and `settings/` with `base: './'`, single-chunk output (no cross-chunk relative `import` statements that would break when Capacitor inlines `<script>` tags into a `Blob` document on mobile), and colocated `./<entry>.bundle.js` + `./<entry>.bundle.css` at depth `0` (so deeply nested models never exceed Quadsort's 2-level `../` confinement rule).
+   - Inlines JS/CSS-imported images/fonts/SVGs as data URIs so they never collide with Quadsort's `<base href="media/">`, while leaving runtime references to `media/` intact.
+   - Preserves classic non-module `<script src="./local.js">` / `<link rel="stylesheet" href="./local.css">` files for vanilla decks.
+3. **Built-in Quadsort Validation**: Verifies `metadata.json` schema, standalone `algorithm.js`, root `.sqlite`/`.db` presence, `models/` entries, and every HTML `<script>`/`<link>` path before writing `deck.zip`.
+4. **Clean `deck.zip` Packaging**: Writes POSIX-normalized paths at the archive root, ignores `.DS_Store`/`Thumbs.db`/`__MACOSX`, deflates code/DB files, and stores already-compressed media files efficiently.
 
 ### Rapid Testing with a Local Dev Server
-1. Serve your built deck directory with any static HTTP server that exposes directory listings (e.g., `npx http-server ./dist-deck -p 8081 --cors` or `python3 -m http.server 8081`).
-2. In Quadsort, open **Decks → Dev server testing**, enter your server URL, click **Pull from server**, and click **Start test session** (or **Dashboard** to test `/settings`).
-3. Toggle **Sync media folder in background** off after the first pull to re-pull code/DB changes near-instantly while keeping cached media intact.
+1. Build unpacked output: `npx quadsort-deck build --no-zip`
+2. Serve `dist-deck/` with any static HTTP server exposing directory listings (e.g., `npx http-server ./dist-deck -p 8081 --cors` or `python3 -m http.server 8081`).
+3. In Quadsort, open **Decks → Dev server testing**, enter your server URL, click **Pull from server**, and click **Start test session** (or **Dashboard** to test `/settings`).
+4. Toggle **Sync media folder in background** off after the first pull to re-pull code/DB changes near-instantly while keeping cached media intact.
 
-### Packaging for Distribution (`.zip`)
-1. Bundle `algorithm.js` as a standalone self-contained file (no external `import` statements).
-2. Bundle any TypeScript scripts used by `models/**` and `settings/**` into plain browser `.js` files referenced by `<script src="...">`.
-3. Zip the deck root so `metadata.json`, `algorithm.js`, `*.sqlite`/`.db`, `models/`, optional `media/`, and optional `settings/` sit at the root (or inside one single top-level folder).
-4. Import in Quadsort via **Decks → Import deck archive** (enable **Overwrite existing deck** to update an already-imported deck in place).
+### Importing `deck.zip` in Quadsort
+Open **Decks → Import deck archive**, select the generated `deck.zip`, and enable **Overwrite existing deck** when updating an already-imported deck in place.
+

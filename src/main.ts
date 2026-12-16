@@ -7,6 +7,8 @@ import { router } from '@/router';
 import { initNativeShell } from '@/services/capacitor';
 import { ensureDataServiceWorkerReady } from '@/services/dataServiceWorker';
 import { initNavigationHandler } from '@/services/navigation';
+import { hydrateThemeStylesheetFromPreferences } from '@/services/themeStylesheet';
+import { hydrateVolumeStateFromPreferences } from '@/services/volumeState';
 
 async function bootstrap() {
   void initNativeShell();
@@ -15,6 +17,8 @@ async function bootstrap() {
 
   await Promise.all([
     hydrateSettingsFromPreferences(),
+    hydrateThemeStylesheetFromPreferences(),
+    hydrateVolumeStateFromPreferences(),
     initDatabase().catch((error) => {
       console.error('[bootstrap] Database initialization warning:', error);
     }),

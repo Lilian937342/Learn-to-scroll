@@ -201,15 +201,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex h-[100dvh] flex-col overflow-hidden bg-[#F7F7F5] text-[#141413]">
+  <div class="flex h-[100dvh] flex-col overflow-hidden bg-[var(--qs-bg)] text-[var(--qs-text)]">
     <!-- Sticky Top App Bar (56px, 3-zone mobile/desktop contract) -->
     <header
-      class="sticky top-0 z-30 shrink-0 border-b border-[#EAEAE5] bg-[#F7F7F5]/90 backdrop-blur-md pt-safe"
+      class="sticky top-0 z-30 shrink-0 border-b border-[var(--qs-border)] bg-[var(--qs-bg)]/90 backdrop-blur-md pt-safe"
     >
       <div class="mx-auto flex h-14 w-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-8">
         <button
           type="button"
-          class="-ml-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-[#141413] transition-colors hover:bg-[#EAEAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
+          class="-ml-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-[var(--qs-text)] transition-colors hover:bg-[var(--qs-surface-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap shrink-0 cursor-pointer"
           aria-label="Go back"
           @click="handleBack"
         >
@@ -218,10 +218,10 @@ onBeforeUnmount(() => {
         </button>
 
         <div class="flex min-w-0 items-center gap-2">
-          <h1 class="font-display text-base font-semibold tracking-tight text-[#141413] truncate">
+          <h1 class="font-display text-base font-semibold tracking-tight text-[var(--qs-text)] truncate">
             {{ deckName }}
           </h1>
-          <span v-if="isTestDeck" class="hidden text-xs font-medium text-[#1D4ED8] sm:inline whitespace-nowrap">
+          <span v-if="isTestDeck" class="hidden text-xs font-medium text-[var(--qs-info)] sm:inline whitespace-nowrap">
             · Test deck
           </span>
         </div>
@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="loading"
-          class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-white px-3.5 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F1F1ED] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
+          class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--qs-border)] bg-[var(--qs-surface)] px-3.5 text-xs font-medium text-[var(--qs-text)] transition-colors hover:bg-[var(--qs-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap shrink-0 cursor-pointer"
           aria-label="Reload deck dashboard"
           @click="loadDeckSettings"
         >
@@ -245,22 +245,22 @@ onBeforeUnmount(() => {
         v-if="loading"
         class="m-auto flex flex-col items-center gap-2 px-6 py-12 text-center"
       >
-        <RefreshCw class="h-5 w-5 animate-spin text-[#63635E]" />
-        <p class="text-xs font-medium text-[#63635E]">Loading deck dashboard…</p>
+        <RefreshCw class="h-5 w-5 animate-spin text-[var(--qs-text-muted)]" />
+        <p class="text-xs font-medium text-[var(--qs-text-muted)]">Loading deck dashboard…</p>
       </div>
 
       <div
         v-else-if="missingSettingsApp || errorMessage"
-        class="m-auto flex max-w-md flex-col items-center rounded-2xl border border-[#E5E5E0] bg-white px-6 py-10 text-center"
+        class="m-auto flex max-w-md flex-col items-center rounded-[var(--qs-radius)] border border-[var(--qs-border)] bg-[var(--qs-surface)] px-6 py-10 text-center"
       >
-        <AlertCircle v-if="errorMessage" class="h-6 w-6 text-[#9E2A21]" />
-        <FolderArchive v-else class="h-6 w-6 text-[#63635E]" />
+        <AlertCircle v-if="errorMessage" class="h-6 w-6 text-[var(--qs-danger)]" />
+        <FolderArchive v-else class="h-6 w-6 text-[var(--qs-text-muted)]" />
 
-        <h2 class="mt-3 font-display text-base font-semibold tracking-tight text-[#141413]">
+        <h2 class="mt-3 font-display text-base font-semibold tracking-tight text-[var(--qs-text)]">
           {{ errorMessage ? 'Dashboard unavailable' : 'No settings dashboard found' }}
         </h2>
 
-        <p class="mt-1.5 text-xs leading-relaxed text-[#63635E]">
+        <p class="mt-1.5 text-xs leading-relaxed text-[var(--qs-text-muted)]">
           {{
             errorMessage
               ? errorMessage
@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] cursor-pointer"
+          class="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--qs-accent)] px-4 text-xs font-medium text-[var(--qs-accent-text)] transition-opacity hover:opacity-90 cursor-pointer"
           @click="handleBack"
         >
           Return to Decks
@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
         :src="iframeUrl"
         :title="`${deckName} dashboard`"
         :sandbox="iframeSandbox"
-        class="h-full w-full flex-1 border-0 bg-white pb-safe"
+        class="h-full w-full flex-1 border-0 bg-[var(--qs-bg)] pb-safe"
         @load="handleIframeLoad"
       />
     </main>

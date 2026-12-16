@@ -5,16 +5,16 @@
  *
  * 1. `createCardBridge()` — For card templates under `models/<model>/` (`app.html`, `index.html`,
  *    `front.html`, and optional `back.html`).
- *    - Receives card `data`, `state`, `side`, and `flipped` events from the host
+ *    - Receives card `data`, `state`, `side`, `flipped`, `volume`, and `stylesheet` events from the host
  *    - Triggers card `flip`, hands off swipe drags via `startDrag` / `bindDragHandle`,
- *      triggers native mobile `haptic` feedback, reports `endState` / summary,
- *      submits `review`, or triggers swipe `sort`
+ *      triggers native mobile `haptic` feedback, queries `getVolume()` / `getStylesheet()`,
+ *      reports `endState` / summary, submits `review`, or triggers swipe `sort`
  *
  * 2. `createSettingsBridge()` — For deck dashboards under `settings/` (or `dashboard/`).
- *    - Receives deck metadata & persisted JSON `state` from the host
+ *    - Receives deck metadata, persisted JSON `state`, `volume`, and `stylesheet` events from the host
  *    - Reads, replaces (`setState` / `updateState`), or merges (`patchState`) the deck's `state` in SQLite
  *    - Queries the deck's local `.sqlite` database directly (`sql` proxy + Drizzle ORM adapter)
- *    - Requests a live queue reload (`refreshQueue`) and triggers mobile `haptic` feedback
+ *    - Requests a live queue reload (`refreshQueue`), queries `getVolume()` / `getStylesheet()`, and triggers `haptic`
  */
 
 export type CardSide = 'front' | 'back';
@@ -87,6 +87,34 @@ export interface CardFlipPayload {
   side: CardSide;
 }
 
+export interface VolumeStatePayload {
+  /** True when audio is muted, false when sound is enabled. Exact volume level is never exposed. */
+  muted: boolean;
+}
+
+export interface ThemeTokens {
+  bg: string;
+  surface: string;
+  surfaceMuted: string;
+  border: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  accentText: string;
+  danger: string;
+  warning: string;
+  success: string;
+  info: string;
+  radius: string;
+}
+
+export interface StylesheetPayload {
+  presetId: string;
+  tokens: ThemeTokens;
+  customCss: string;
+  css: string;
+}
+
 export interface CardBridgeOptions<
   TData extends Record<string, unknown> = Record<string, unknown>,
   TState extends Record<string, unknown> = Record<string, unknown>,
@@ -95,6 +123,10 @@ export interface CardBridgeOptions<
   onState?: (payload: CardStatePayload<TData, TState>) => void;
   /** Called on both front and back iframes whenever a two-sided card flips. */
   onFlipped?: (payload: CardFlipPayload) => void;
+  /** Called ONLY when the host transitions between muted (`true`) and unmuted/sound (`false`). */
+  onVolume?: (payload: VolumeStatePayload) => void;
+  /** Called whenever the user edits the shared app stylesheet in Settings. */
+  onStylesheet?: (payload: StylesheetPayload) => void;
   /** Default RPC timeout in ms (default: 10000). */
   timeoutMs?: number;
 }
@@ -117,6 +149,10 @@ export interface SettingsBridgeOptions<
 > {
   /** Called on initial load AND whenever state is updated. */
   onState?: (payload: DeckSettingsStatePayload<TState>) => void;
+  /** Called ONLY when the host transitions between muted (`true`) and unmuted/sound (`false`). */
+  onVolume?: (payload: VolumeStatePayload) => void;
+  /** Called whenever the user edits the shared app stylesheet in Settings. */
+  onStylesheet?: (payload: StylesheetPayload) => void;
   /** Default RPC timeout in ms (default: 10000). */
   timeoutMs?: number;
 }
@@ -170,12 +206,18 @@ export function createCardBridge<
   const pending = new Map<string, PendingRpc>();
   const stateListeners = new Set<(payload: CardStatePayload<TData, TState>) => void>();
   const flipListeners = new Set<(payload: CardFlipPayload) => void>();
+  const volumeListeners = new Set<(payload: VolumeStatePayload) => void>();
+  const stylesheetListeners = new Set<(payload: StylesheetPayload) => void>();
 
   if (options.onState) stateListeners.add(options.onState);
   if (options.onFlipped) flipListeners.add(options.onFlipped);
+  if (options.onVolume) volumeListeners.add(options.onVolume);
+  if (options.onStylesheet) stylesheetListeners.add(options.onStylesheet);
 
   let cardId = '';
   let latestContext: CardStatePayload<TData, TState> | null = null;
+  let mutedState: boolean | null = null;
+  let latestStylesheet: StylesheetPayload | null = null;
   let isReady = false;
   let resolveReady!: (payload: CardStatePayload<TData, TState>) => void;
 
@@ -240,6 +282,24 @@ export function createCardBridge<
       }
       for (const listener of flipListeners) {
         listener(flipPayload);
+      }
+      return;
+    }
+
+    if (action === 'volume') {
+      const volumePayload: VolumeStatePayload = { muted: Boolean(payload.muted) };
+      mutedState = volumePayload.muted;
+      for (const listener of volumeListeners) {
+        listener(volumePayload);
+      }
+      return;
+    }
+
+    if (action === 'stylesheet') {
+      const sheetPayload = payload as unknown as StylesheetPayload;
+      latestStylesheet = sheetPayload;
+      for (const listener of stylesheetListeners) {
+        listener(sheetPayload);
       }
     }
   };
@@ -465,6 +525,27 @@ export function createCardBridge<
     return requestHost('review', params as Record<string, unknown>);
   };
 
+  /**
+   * Queries the host for the current mute state (`{ muted: boolean }`).
+   * Exact volume level is never exposed.
+   */
+  const getVolume = async (): Promise<VolumeStatePayload> => {
+    const res = await requestHost<VolumeStatePayload>('volume');
+    const muted = Boolean(res?.muted);
+    mutedState = muted;
+    return { muted };
+  };
+
+  /**
+   * Queries the host for the active shared stylesheet CSS and design tokens.
+   * Note: the host already injects `<style id="quadsort-shared-theme">` automatically.
+   */
+  const getStylesheet = async (): Promise<StylesheetPayload> => {
+    const res = await requestHost<StylesheetPayload>('stylesheet');
+    latestStylesheet = res;
+    return res;
+  };
+
   const onState = (listener: (payload: CardStatePayload<TData, TState>) => void): (() => void) => {
     stateListeners.add(listener);
     if (latestContext) listener(latestContext);
@@ -480,6 +561,23 @@ export function createCardBridge<
     };
   };
 
+  /** Subscribes to host mute transitions. Fires ONLY when muted <-> sound changes. */
+  const onVolume = (listener: (payload: VolumeStatePayload) => void): (() => void) => {
+    volumeListeners.add(listener);
+    return () => {
+      volumeListeners.delete(listener);
+    };
+  };
+
+  /** Subscribes to live shared stylesheet updates edited in the host app. */
+  const onStylesheet = (listener: (payload: StylesheetPayload) => void): (() => void) => {
+    stylesheetListeners.add(listener);
+    if (latestStylesheet) listener(latestStylesheet);
+    return () => {
+      stylesheetListeners.delete(listener);
+    };
+  };
+
   const dispose = (): void => {
     window.removeEventListener('message', handleMessage);
     for (const [id, waiter] of pending) {
@@ -489,6 +587,8 @@ export function createCardBridge<
     }
     stateListeners.clear();
     flipListeners.clear();
+    volumeListeners.clear();
+    stylesheetListeners.clear();
   };
 
   return {
@@ -499,11 +599,17 @@ export function createCardBridge<
     startDrag,
     bindDragHandle,
     haptic,
+    getVolume,
+    getStylesheet,
     updateEndState,
     sort,
     review,
     onState,
     onFlipped,
+    onVolume,
+    onStylesheet,
+    isMuted: () => mutedState,
+    getThemeTokens: () => latestStylesheet?.tokens ?? null,
     getCardId: () => cardId,
     getContext: () => latestContext,
     dispose,
@@ -519,10 +625,16 @@ export function createSettingsBridge<
   const defaultTimeout = options.timeoutMs ?? 10_000;
   const pending = new Map<string, PendingRpc>();
   const stateListeners = new Set<(payload: DeckSettingsStatePayload<TState>) => void>();
+  const volumeListeners = new Set<(payload: VolumeStatePayload) => void>();
+  const stylesheetListeners = new Set<(payload: StylesheetPayload) => void>();
 
   if (options.onState) stateListeners.add(options.onState);
+  if (options.onVolume) volumeListeners.add(options.onVolume);
+  if (options.onStylesheet) stylesheetListeners.add(options.onStylesheet);
 
   let latestContext: DeckSettingsStatePayload<TState> | null = null;
+  let mutedState: boolean | null = null;
+  let latestStylesheet: StylesheetPayload | null = null;
   let isReady = false;
   let resolveReady!: (payload: DeckSettingsStatePayload<TState>) => void;
 
@@ -567,6 +679,24 @@ export function createSettingsBridge<
       }
       for (const listener of stateListeners) {
         listener(context);
+      }
+      return;
+    }
+
+    if (action === 'volume' && isPlainRecord(msg.payload)) {
+      const volumePayload: VolumeStatePayload = { muted: Boolean(msg.payload.muted) };
+      mutedState = volumePayload.muted;
+      for (const listener of volumeListeners) {
+        listener(volumePayload);
+      }
+      return;
+    }
+
+    if (action === 'stylesheet' && isPlainRecord(msg.payload)) {
+      const sheetPayload = msg.payload as unknown as StylesheetPayload;
+      latestStylesheet = sheetPayload;
+      for (const listener of stylesheetListeners) {
+        listener(sheetPayload);
       }
     }
   };
@@ -670,11 +800,43 @@ export function createSettingsBridge<
     );
   };
 
+  /** Queries the host for the current mute state (`{ muted: boolean }`). Exact volume is never exposed. */
+  const getVolume = async (): Promise<VolumeStatePayload> => {
+    const res = await requestHost<VolumeStatePayload>('volume');
+    const muted = Boolean(res?.muted);
+    mutedState = muted;
+    return { muted };
+  };
+
+  /** Queries the host for the active shared stylesheet CSS and design tokens. */
+  const getStylesheet = async (): Promise<StylesheetPayload> => {
+    const res = await requestHost<StylesheetPayload>('stylesheet');
+    latestStylesheet = res;
+    return res;
+  };
+
   const onState = (listener: (payload: DeckSettingsStatePayload<TState>) => void): (() => void) => {
     stateListeners.add(listener);
     if (latestContext) listener(latestContext);
     return () => {
       stateListeners.delete(listener);
+    };
+  };
+
+  /** Subscribes to host mute transitions. Fires ONLY when muted <-> sound changes. */
+  const onVolume = (listener: (payload: VolumeStatePayload) => void): (() => void) => {
+    volumeListeners.add(listener);
+    return () => {
+      volumeListeners.delete(listener);
+    };
+  };
+
+  /** Subscribes to live shared stylesheet updates edited in the host app. */
+  const onStylesheet = (listener: (payload: StylesheetPayload) => void): (() => void) => {
+    stylesheetListeners.add(listener);
+    if (latestStylesheet) listener(latestStylesheet);
+    return () => {
+      stylesheetListeners.delete(listener);
     };
   };
 
@@ -686,6 +848,8 @@ export function createSettingsBridge<
       pending.delete(id);
     }
     stateListeners.clear();
+    volumeListeners.clear();
+    stylesheetListeners.clear();
   };
 
   return {
@@ -697,8 +861,14 @@ export function createSettingsBridge<
     patchState,
     refreshQueue,
     haptic,
+    getVolume,
+    getStylesheet,
     sql,
     onState,
+    onVolume,
+    onStylesheet,
+    isMuted: () => mutedState,
+    getThemeTokens: () => latestStylesheet?.tokens ?? null,
     getContext: () => latestContext,
     dispose,
   };

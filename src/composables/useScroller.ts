@@ -22,6 +22,16 @@ import {
 } from '@/services/sandbox';
 import { ScrollerAlgorithm, type SubjectAlgo } from '@/services/ScrollAlgo';
 import {
+  getSharedStylesheetPayload,
+  onThemeStylesheetChange,
+  type SharedStylesheetPayload,
+} from '@/services/themeStylesheet';
+import {
+  getVolumeState,
+  onVolumeMuteChange,
+  type VolumeStatePayload,
+} from '@/services/volumeState';
+import {
   DIRECTIONS,
   parseReviewRating,
   type ReviewRating,
@@ -424,6 +434,41 @@ export class CardBridge {
         return;
       }
 
+      case 'volume':
+      case 'getVolume':
+      case 'volume:get': {
+        const volumePayload = getVolumeState();
+        if (requestId) {
+          this.replyToIframe(requestId, volumePayload, undefined, source);
+        } else if (source && 'postMessage' in source) {
+          (source as Window).postMessage(
+            toPlainClone({ action: 'volume', event: 'volume', payload: volumePayload }),
+            '*',
+          );
+        } else {
+          this.pushVolume(volumePayload);
+        }
+        return;
+      }
+
+      case 'stylesheet':
+      case 'getStylesheet':
+      case 'theme':
+      case 'getTheme': {
+        const sheetPayload = getSharedStylesheetPayload();
+        if (requestId) {
+          this.replyToIframe(requestId, sheetPayload, undefined, source);
+        } else if (source && 'postMessage' in source) {
+          (source as Window).postMessage(
+            toPlainClone({ action: 'stylesheet', event: 'stylesheet', payload: sheetPayload }),
+            '*',
+          );
+        } else {
+          this.pushStylesheet(sheetPayload);
+        }
+        return;
+      }
+
       case 'updateState':
       case 'endState': {
         const nextEndState = isPlainRecord(payload.endState) ? payload.endState : payload;
@@ -521,6 +566,26 @@ export class CardBridge {
       }),
       '*',
     );
+  }
+
+  pushVolume(payload: VolumeStatePayload = getVolumeState()): void {
+    const message = toPlainClone({
+      action: 'volume',
+      event: 'volume',
+      payload: { muted: payload.muted },
+    });
+    this.frontFrame?.contentWindow?.postMessage(message, '*');
+    this.backFrame?.contentWindow?.postMessage(message, '*');
+  }
+
+  pushStylesheet(payload: SharedStylesheetPayload = getSharedStylesheetPayload()): void {
+    const message = toPlainClone({
+      action: 'stylesheet',
+      event: 'stylesheet',
+      payload,
+    });
+    this.frontFrame?.contentWindow?.postMessage(message, '*');
+    this.backFrame?.contentWindow?.postMessage(message, '*');
   }
 
   detachIframe(side?: CardSide): void {
@@ -660,9 +725,28 @@ export const messageHandler = (event: MessageEvent<unknown>): void => {
   }
 };
 
+function broadcastToMountedCards(fn: (card: CardBridge) => void): void {
+  const visited = new Set<CardBridge>();
+  for (const card of queue.value) {
+    visited.add(card);
+    fn(card);
+  }
+  for (const card of activeCardsById.values()) {
+    if (visited.has(card)) continue;
+    visited.add(card);
+    fn(card);
+  }
+}
+
 function ensureWindowMessageListener(): void {
   if (windowListenerBound || typeof window === 'undefined') return;
   window.addEventListener('message', messageHandler);
+  onVolumeMuteChange((payload) => {
+    broadcastToMountedCards((card) => card.pushVolume(payload));
+  });
+  onThemeStylesheetChange((payload) => {
+    broadcastToMountedCards((card) => card.pushStylesheet(payload));
+  });
   windowListenerBound = true;
 }
 

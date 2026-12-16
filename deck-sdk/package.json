@@ -1,0 +1,65 @@
+{
+  "name": "@quadsort/deck-sdk",
+  "version": "0.1.0",
+  "description": "SDK, runtime bridges, and build CLI for creating Quadsort decks with any frontend framework.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "quadsort-deck": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./algorithm": {
+      "types": "./dist/algorithm-bridge.d.ts",
+      "import": "./dist/algorithm-bridge.js"
+    },
+    "./iframe": {
+      "types": "./dist/iframe-bridge.d.ts",
+      "import": "./dist/iframe-bridge.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js"
+    },
+    "./build": {
+      "types": "./dist/builder.d.ts",
+      "import": "./dist/builder.js"
+    }
+  },
+  "files": [
+    "dist",
+    "Deck.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "jszip": "^3.10.2"
+  },
+  "peerDependencies": {
+    "vite": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "quadsort",
+    "flashcards",
+    "spaced-repetition",
+    "deck",
+    "sdk",
+    "vite"
+  ]
+}

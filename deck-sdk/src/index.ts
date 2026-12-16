@@ -10,10 +10,11 @@ export {
   type SqlMethod,
   type SqlProxy,
   type UrgencyResult,
+  type VolumeStatePayload,
   type WorkerBridgeOptions,
   type WorkerMessage,
   type WorkerStatePayload,
-} from './algorithm-bridge';
+} from './algorithm-bridge.js';
 
 export {
   createCardBridge,
@@ -29,5 +30,21 @@ export {
   type HapticInput,
   type HapticNotificationStyle,
   type SettingsBridgeOptions,
+  type StylesheetPayload,
   type SwipeDirection,
-} from './iframe-bridge';
+  type ThemeTokens,
+} from './iframe-bridge.js';
+
+export {
+  defineDeckConfig,
+  type CustomBuildContext,
+  type DeckBuildHookContext,
+  type DeckViteOptions,
+  type QuadsortDeckConfig,
+} from './config.js';
+
+export {
+  parseDeckMetadataJson,
+  type DeckMetadata,
+  type DeckMetadataParseResult,
+} from './metadata.js';

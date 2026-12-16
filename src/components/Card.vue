@@ -197,8 +197,8 @@ const directionIcon = computed(() => {
 
 const cardSurfaceClass = computed(() =>
   props.isTop
-    ? 'border-[#E2E2DC] shadow-[0_14px_34px_-16px_rgba(20,20,19,0.16)]'
-    : 'border-[#EAEAE5]',
+    ? 'border-[var(--qs-border)] shadow-[0_14px_34px_-16px_rgba(0,0,0,0.22)]'
+    : 'border-[var(--qs-border)]',
 );
 
 const flipperStyle = computed(() => ({
@@ -218,7 +218,7 @@ const flipperStyle = computed(() => ({
     >
       <!-- Front Card Face -->
       <article
-        class="absolute inset-0 flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white"
+        class="absolute inset-0 flex h-full w-full flex-col overflow-hidden rounded-[var(--qs-radius-lg,24px)] border bg-[var(--qs-surface)]"
         :class="cardSurfaceClass"
         :style="{
           transform: 'rotateY(0deg) translateZ(0.5px)',
@@ -226,13 +226,13 @@ const flipperStyle = computed(() => ({
           WebkitBackfaceVisibility: 'hidden',
         }"
       >
-        <div class="relative flex flex-1 overflow-hidden bg-white p-3 justify-center items-center">
+        <div class="relative flex flex-1 overflow-hidden bg-[var(--qs-surface)] p-3 justify-center items-center">
           <iframe
             ref="frontIframeRef"
             :src="frontUrl"
             :title="`${card.title} front`"
             :sandbox="frontSandbox"
-            class="h-full w-full border-0 bg-white overflow-hidden"
+            class="h-full w-full border-0 bg-[var(--qs-surface)] overflow-hidden"
             :class="
               isTop && !isDragging && !isFlipped
                 ? 'pointer-events-auto'
@@ -244,7 +244,7 @@ const flipperStyle = computed(() => ({
 
         <button
           type="button"
-          class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[#EAEAE5] bg-[#FAF9F7] px-4 text-xs text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer"
+          class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[var(--qs-border)] bg-[var(--qs-surface-muted)] px-4 text-xs text-[var(--qs-text-muted)] transition-colors hover:text-[var(--qs-text)] cursor-pointer"
           :aria-pressed="false"
           aria-label="Flip to back side"
           @pointerdown.stop
@@ -260,7 +260,7 @@ const flipperStyle = computed(() => ({
 
       <!-- Back Card Face -->
       <article
-        class="absolute inset-0 flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white"
+        class="absolute inset-0 flex h-full w-full flex-col overflow-hidden rounded-[var(--qs-radius-lg,24px)] border bg-[var(--qs-surface)]"
         :class="cardSurfaceClass"
         :style="{
           transform: 'rotateY(180deg) translateZ(0.5px)',
@@ -268,13 +268,13 @@ const flipperStyle = computed(() => ({
           WebkitBackfaceVisibility: 'hidden',
         }"
       >
-        <div class="relative flex flex-1 overflow-hidden bg-white p-3 justify-center items-center">
+        <div class="relative flex flex-1 overflow-hidden bg-[var(--qs-surface)] p-3 justify-center items-center">
           <iframe
             ref="backIframeRef"
             :src="backUrl"
             :title="`${card.title} back`"
             :sandbox="backSandbox"
-            class="h-full w-full border-0 bg-white overflow-hidden"
+            class="h-full w-full border-0 bg-[var(--qs-surface)] overflow-hidden"
             :class="
               isTop && !isDragging && isFlipped
                 ? 'pointer-events-auto'
@@ -286,7 +286,7 @@ const flipperStyle = computed(() => ({
 
         <button
           type="button"
-          class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[#EAEAE5] bg-[#FAF9F7] px-4 text-xs text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer"
+          class="flex min-h-[44px] w-full shrink-0 items-center justify-between border-t border-[var(--qs-border)] bg-[var(--qs-surface-muted)] px-4 text-xs text-[var(--qs-text-muted)] transition-colors hover:text-[var(--qs-text)] cursor-pointer"
           :aria-pressed="true"
           aria-label="Show front side"
           @pointerdown.stop
@@ -304,21 +304,21 @@ const flipperStyle = computed(() => ({
     <!-- Single-Sided Card / Loading / Error State -->
     <article
       v-else
-      class="relative flex h-full w-full flex-col overflow-hidden rounded-[24px] border bg-white transition-colors duration-150"
+      class="relative flex h-full w-full flex-col overflow-hidden rounded-[var(--qs-radius-lg,24px)] border bg-[var(--qs-surface)] transition-colors duration-150"
       :class="cardSurfaceClass"
     >
-      <div class="relative flex flex-1 overflow-hidden bg-white p-3 justify-center items-center">
+      <div class="relative flex flex-1 overflow-hidden bg-[var(--qs-surface)] p-3 justify-center items-center">
         <div
           v-if="loadError"
           class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
         >
-          <AlertCircle class="h-6 w-6 text-[#9E2A21]" />
-          <p class="max-w-[28ch] text-xs leading-relaxed text-[#63635E]">
+          <AlertCircle class="h-6 w-6 text-[var(--qs-danger)]" />
+          <p class="max-w-[28ch] text-xs leading-relaxed text-[var(--qs-text-muted)]">
             {{ loadError }}
           </p>
           <button
             type="button"
-            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#EAEAE5] cursor-pointer"
+            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--qs-border)] bg-[var(--qs-bg)] px-4 text-xs font-medium text-[var(--qs-text)] transition-colors hover:bg-[var(--qs-surface-muted)] cursor-pointer"
             @click.stop="loadCardBundle"
           >
             <RotateCw class="h-3.5 w-3.5" />
@@ -332,7 +332,7 @@ const flipperStyle = computed(() => ({
           :src="frontUrl"
           :title="`${card.title} card`"
           :sandbox="frontSandbox"
-          class="h-full w-full border-0 bg-white overflow-hidden"
+          class="h-full w-full border-0 bg-[var(--qs-surface)] overflow-hidden"
           :class="isTop && !isDragging ? 'pointer-events-auto' : 'pointer-events-none'"
           @load="handleFrontIframeLoad"
         />
@@ -341,10 +341,10 @@ const flipperStyle = computed(() => ({
           v-else
           class="flex h-full w-full flex-col items-center justify-center gap-1.5 p-6 text-center"
         >
-          <span class="font-display text-sm font-semibold tracking-tight text-[#2A2A28]">
+          <span class="font-display text-sm font-semibold tracking-tight text-[var(--qs-text)]">
             {{ card.title }}
           </span>
-          <span class="font-mono text-[11px] text-[#7A7A74]">
+          <span class="font-mono text-[11px] text-[var(--qs-text-muted)]">
             {{ loading ? 'Loading card…' : card.subjectName }}
           </span>
         </div>
@@ -354,14 +354,14 @@ const flipperStyle = computed(() => ({
     <!-- High-contrast directional swipe overlay (stays un-mirrored above the 3D flipper) -->
     <div
       v-if="isTop && activeMeta && stampOpacity > 0"
-      class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[24px] transition-opacity duration-75"
+      class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[var(--qs-radius-lg,24px)] transition-opacity duration-75"
       :style="{
         opacity: stampOpacity,
         backgroundColor: `${activeMeta.softBg}E6`,
       }"
     >
       <div
-        class="flex items-center gap-2.5 rounded-2xl border bg-white px-5 py-3 shadow-sm"
+        class="flex items-center gap-2.5 rounded-2xl border bg-[var(--qs-surface)] px-5 py-3 shadow-sm"
         :style="{
           borderColor: activeMeta.borderColor,
           color: activeMeta.textColor,

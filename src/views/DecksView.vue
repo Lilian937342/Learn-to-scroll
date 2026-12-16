@@ -507,15 +507,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex min-h-[100dvh] max-h-[100dvh] flex-col overflow-auto bg-[#F7F7F5] text-[#141413]">
+  <div class="flex min-h-[100dvh] max-h-[100dvh] flex-col overflow-auto bg-[var(--qs-bg)] text-[var(--qs-text)]">
     <!-- Sticky Top App Bar -->
     <header
-      class="sticky top-0 z-30 border-b border-[#EAEAE5] bg-[#F7F7F5]/90 backdrop-blur-md pt-safe"
+      class="sticky top-0 z-30 border-b border-[var(--qs-border)] bg-[var(--qs-bg)]/90 backdrop-blur-md pt-safe"
     >
       <div class="mx-auto flex h-14 w-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-8">
         <button
           type="button"
-          class="-ml-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-[#141413] transition-colors hover:bg-[#EAEAE5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
+          class="-ml-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-[var(--qs-text)] transition-colors hover:bg-[var(--qs-surface-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap shrink-0 cursor-pointer"
           aria-label="Go back to card pile"
           @click="handleBack"
         >
@@ -523,14 +523,14 @@ onBeforeUnmount(() => {
           <span>Back</span>
         </button>
 
-        <h1 class="font-display text-base font-semibold tracking-tight text-[#141413] truncate">
+        <h1 class="font-display text-base font-semibold tracking-tight text-[var(--qs-text)] truncate">
           Decks
         </h1>
 
         <button
           type="button"
           :disabled="busy || scroller.loading.value"
-          class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#141413] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
+          class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--qs-accent)] px-3.5 text-xs font-medium text-[var(--qs-accent-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap shrink-0 cursor-pointer"
           @click="rebuildRuntimeAndQueue"
         >
           <RefreshCw
@@ -551,15 +551,15 @@ onBeforeUnmount(() => {
         <!-- Section 1: Import .zip Deck -->
         <section aria-labelledby="section-import-zip">
           <div class="pb-3">
-            <h2 id="section-import-zip" class="text-sm font-semibold tracking-tight text-[#141413]">
+            <h2 id="section-import-zip" class="text-sm font-semibold tracking-tight text-[var(--qs-text)]">
               Import deck archive
             </h2>
-            <p class="mt-0.5 text-xs text-[#63635E]">
+            <p class="mt-0.5 text-xs text-[var(--qs-text-muted)]">
               Validates the package structure, installs core files immediately, and extracts large media folders in the background.
             </p>
           </div>
 
-          <div class="rounded-2xl border border-[#E5E5E0] bg-white p-5">
+          <div class="rounded-[var(--qs-radius)] border border-[var(--qs-border)] bg-[var(--qs-surface)] p-5">
             <input
               ref="fileInputRef"
               type="file"
@@ -572,25 +572,25 @@ onBeforeUnmount(() => {
               class="flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-6 text-center transition-colors"
               :class="
                 isDragOver
-                  ? 'border-[#141413] bg-[#F1F1ED]'
-                  : 'border-[#D8D8D2] bg-[#FAF9F7]'
+                  ? 'border-[var(--qs-accent)] bg-[var(--qs-surface-muted)]'
+                  : 'border-[var(--qs-border)] bg-[var(--qs-bg)]'
               "
               @dragover.prevent="isDragOver = true"
               @dragleave.prevent="isDragOver = false"
               @drop.prevent="handleDrop"
             >
-              <FileArchive class="h-5 w-5 text-[#52524E]" />
-              <p class="mt-2.5 text-xs font-medium text-[#141413]">
+              <FileArchive class="h-5 w-5 text-[var(--qs-text-muted)]" />
+              <p class="mt-2.5 text-xs font-medium text-[var(--qs-text)]">
                 Drop a .zip deck here or browse files
               </p>
-              <p class="mt-1 font-mono text-[11px] leading-relaxed text-[#7A7A74]">
+              <p class="mt-1 font-mono text-[11px] leading-relaxed text-[var(--qs-text-muted)]">
                 metadata.json · algorithm.js · *.sqlite / *.db · models/ · media/ · settings/
               </p>
 
               <button
                 type="button"
                 :disabled="importingZip"
-                class="mt-4 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                class="mt-4 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--qs-accent)] px-4 text-xs font-medium text-[var(--qs-accent-text)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap cursor-pointer"
                 @click="openZipPicker"
               >
                 <Loader2 v-if="importingZip" class="h-4 w-4 animate-spin shrink-0" />
@@ -601,17 +601,17 @@ onBeforeUnmount(() => {
 
             <label class="mt-3 flex min-h-[44px] items-center justify-between gap-3 cursor-pointer">
               <div class="min-w-0">
-                <span class="block text-xs font-medium text-[#141413]">
+                <span class="block text-xs font-medium text-[var(--qs-text)]">
                   Overwrite existing deck
                 </span>
-                <span class="block text-[11px] text-[#63635E]">
+                <span class="block text-[11px] text-[var(--qs-text-muted)]">
                   Replace files in place when a deck with the same ID or name already exists
                 </span>
               </div>
               <input
                 v-model="overwriteExistingDeck"
                 type="checkbox"
-                class="h-4 w-4 shrink-0 rounded accent-[#141413] cursor-pointer"
+                class="h-4 w-4 shrink-0 rounded accent-[var(--qs-accent)] cursor-pointer"
               />
             </label>
 
@@ -619,7 +619,7 @@ onBeforeUnmount(() => {
             <div
               v-if="validationErrors.length > 0"
               role="alert"
-              class="mt-3.5 rounded-xl border border-[#F2C9C5] bg-[#FEF4F3] px-3.5 py-3 text-xs text-[#9E2A21]"
+              class="mt-3.5 rounded-xl border border-[var(--qs-danger)] bg-[var(--qs-bg)] px-3.5 py-3 text-xs text-[var(--qs-danger)]"
             >
               <p class="font-semibold">Archive validation failed</p>
               <ul class="mt-1.5 list-disc space-y-1 pl-4">
@@ -633,14 +633,14 @@ onBeforeUnmount(() => {
             <p
               v-if="viewError"
               role="alert"
-              class="mt-3.5 rounded-xl border border-[#F2C9C5] bg-[#FEF4F3] px-3.5 py-2.5 text-xs text-[#9E2A21]"
+              class="mt-3.5 rounded-xl border border-[var(--qs-danger)] bg-[var(--qs-bg)] px-3.5 py-2.5 text-xs text-[var(--qs-danger)]"
             >
               {{ viewError }}
             </p>
             <p
               v-else-if="notice"
               role="status"
-              class="mt-3.5 rounded-xl border border-[#DCE6DC] bg-[#F4F8F4] px-3.5 py-2.5 text-xs text-[#285936]"
+              class="mt-3.5 rounded-xl border border-[var(--qs-success)] bg-[var(--qs-bg)] px-3.5 py-2.5 text-xs text-[var(--qs-success)]"
             >
               {{ notice }}
             </p>
@@ -650,20 +650,20 @@ onBeforeUnmount(() => {
         <!-- Background Media Jobs Queue (only shown when jobs exist) -->
         <section v-if="importJobs.jobs.value.length > 0" aria-labelledby="section-bg-jobs">
           <div class="flex items-baseline justify-between gap-2 pb-3">
-            <h2 id="section-bg-jobs" class="text-sm font-semibold tracking-tight text-[#141413]">
+            <h2 id="section-bg-jobs" class="text-sm font-semibold tracking-tight text-[var(--qs-text)]">
               Background media jobs
             </h2>
             <button
               v-if="importJobs.jobs.value.some((j) => j.phase !== 'importing-media')"
               type="button"
-              class="text-xs font-medium text-[#63635E] transition-colors hover:text-[#141413] cursor-pointer"
+              class="text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:text-[var(--qs-text)] cursor-pointer"
               @click="importJobs.clearFinishedJobs()"
             >
               Clear finished
             </button>
           </div>
 
-          <div class="divide-y divide-[#EAEAE5] rounded-2xl border border-[#E5E5E0] bg-white">
+          <div class="divide-y divide-[var(--qs-border)] rounded-[var(--qs-radius)] border border-[var(--qs-border)] bg-[var(--qs-surface)]">
             <div
               v-for="job in importJobs.jobs.value"
               :key="job.id"
@@ -671,10 +671,10 @@ onBeforeUnmount(() => {
             >
               <div class="flex items-center justify-between gap-3">
                 <div class="min-w-0">
-                  <p class="truncate text-xs font-semibold text-[#141413]">
+                  <p class="truncate text-xs font-semibold text-[var(--qs-text)]">
                     {{ job.deckName }}
                   </p>
-                  <p class="mt-0.5 font-mono text-[11px] text-[#63635E] tabular-nums">
+                  <p class="mt-0.5 font-mono text-[11px] text-[var(--qs-text-muted)] tabular-nums">
                     {{
                       job.phase === 'importing-media'
                         ? `${job.completedFiles} / ${job.totalFiles} files (${importJobs.jobPercent(job)}%)`
@@ -690,7 +690,7 @@ onBeforeUnmount(() => {
                 <button
                   v-if="job.phase === 'importing-media'"
                   type="button"
-                  class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#63635E] transition-colors hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer shrink-0"
+                  class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] cursor-pointer shrink-0"
                   aria-label="Cancel background media job"
                   @click="importJobs.cancelImportJob(job.id)"
                 >
@@ -700,10 +700,10 @@ onBeforeUnmount(() => {
 
               <div
                 v-if="job.phase === 'importing-media'"
-                class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#EFEFEA]"
+                class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--qs-surface-muted)]"
               >
                 <div
-                  class="h-full rounded-full bg-[#141413] transition-[width] duration-150"
+                  class="h-full rounded-full bg-[var(--qs-accent)] transition-[width] duration-150"
                   :style="{ width: `${importJobs.jobPercent(job)}%` }"
                 />
               </div>
@@ -714,44 +714,44 @@ onBeforeUnmount(() => {
         <!-- Section 2: Developer Server Pull & Test Session -->
         <section aria-labelledby="section-dev-server">
           <div class="pb-3">
-            <h2 id="section-dev-server" class="text-sm font-semibold tracking-tight text-[#141413]">
+            <h2 id="section-dev-server" class="text-sm font-semibold tracking-tight text-[var(--qs-text)]">
               Dev server testing
             </h2>
-            <p class="mt-0.5 text-xs text-[#63635E]">
+            <p class="mt-0.5 text-xs text-[var(--qs-text-muted)]">
               Pull a deck directly from a local HTTP directory server and run an isolated test session without affecting regular decks.
             </p>
           </div>
 
-          <div class="divide-y divide-[#EAEAE5] rounded-2xl border border-[#E5E5E0] bg-white">
+          <div class="divide-y divide-[var(--qs-border)] rounded-[var(--qs-radius)] border border-[var(--qs-border)] bg-[var(--qs-surface)]">
             <div class="flex flex-col gap-3 p-5">
               <div>
                 <label
                   for="dev-server-url"
-                  class="block text-xs font-medium text-[#141413]"
+                  class="block text-xs font-medium text-[var(--qs-text)]"
                 >
                   Server URL
                 </label>
                 <div class="relative mt-1.5">
                   <Server
-                    class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#7A7A74]"
+                    class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--qs-text-muted)]"
                   />
                   <input
                     id="dev-server-url"
                     type="url"
                     :value="settings.devServerUrl"
                     placeholder="http://192.168.0.45:8081/"
-                    class="h-11 w-full rounded-xl border border-[#E2E2DC] bg-[#F7F7F5] pr-3 pl-9 font-mono text-xs text-[#141413] transition-colors focus:border-[#141413] focus:bg-white focus:outline-none"
+                    class="h-11 w-full rounded-xl border border-[var(--qs-border)] bg-[var(--qs-bg)] pr-3 pl-9 font-mono text-xs text-[var(--qs-text)] transition-colors focus:border-[var(--qs-accent)] focus:bg-[var(--qs-surface)] focus:outline-none"
                     @input="setDevServerUrl(($event.target as HTMLInputElement).value)"
                   />
                 </div>
               </div>
 
               <label class="flex min-h-[44px] items-center justify-between gap-3 cursor-pointer">
-                <span class="text-xs text-[#52524E]">Sync media folder in background</span>
+                <span class="text-xs text-[var(--qs-text-muted)]">Sync media folder in background</span>
                 <input
                   v-model="includeServerMedia"
                   type="checkbox"
-                  class="h-4 w-4 rounded accent-[#141413] cursor-pointer"
+                  class="h-4 w-4 rounded accent-[var(--qs-accent)] cursor-pointer"
                 />
               </label>
 
@@ -759,7 +759,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   :disabled="pullingServer || startingTest"
-                  class="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#E2E2DC] bg-white px-3.5 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F7F7F5] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                  class="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--qs-border)] bg-[var(--qs-surface)] px-3.5 text-xs font-medium text-[var(--qs-text)] transition-colors hover:bg-[var(--qs-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap cursor-pointer"
                   @click="handlePullFromServer"
                 >
                   <Loader2 v-if="pullingServer" class="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -770,7 +770,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   :disabled="pullingServer || startingTest"
-                  class="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap cursor-pointer"
+                  class="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--qs-info)] px-3.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap cursor-pointer"
                   @click="handleStartTestSession"
                 >
                   <Loader2 v-if="startingTest" class="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -781,12 +781,12 @@ onBeforeUnmount(() => {
 
               <div
                 v-if="scroller.isTestSession.value"
-                class="flex items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1D4ED8]"
+                class="flex items-center justify-between gap-3 rounded-xl border border-[var(--qs-info)] bg-[var(--qs-bg)] px-3.5 py-2.5 text-xs text-[var(--qs-info)]"
               >
                 <span class="font-medium">Test session is currently active</span>
                 <button
                   type="button"
-                  class="font-semibold underline underline-offset-2 hover:text-[#1E3A8A] cursor-pointer whitespace-nowrap"
+                  class="font-semibold underline underline-offset-2 hover:opacity-80 cursor-pointer whitespace-nowrap"
                   @click="handleExitTestSession"
                 >
                   Exit test
@@ -794,7 +794,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs text-[#63635E]">
+            <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs text-[var(--qs-text-muted)]">
               <span class="tabular-nums">
                 {{ serverDeckReady ? 'Server deck cached locally' : 'No server deck pulled yet' }}
               </span>
@@ -802,7 +802,7 @@ onBeforeUnmount(() => {
                 <button
                   v-if="serverDeckReady && serverDeckHasSettings"
                   type="button"
-                  class="inline-flex min-h-[44px] items-center gap-1.5 font-medium text-[#141413] transition-colors hover:text-[#1D4ED8] cursor-pointer whitespace-nowrap"
+                  class="inline-flex min-h-[44px] items-center gap-1.5 font-medium text-[var(--qs-text)] transition-colors hover:text-[var(--qs-info)] cursor-pointer whitespace-nowrap"
                   @click="openDeckSettings(DEV_SERVER_SUBJECT_ID)"
                 >
                   <SlidersHorizontal class="h-3.5 w-3.5 shrink-0" />
@@ -811,7 +811,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   :disabled="busy"
-                  class="min-h-[44px] font-medium text-[#52524E] transition-colors hover:text-[#141413] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  class="min-h-[44px] font-medium text-[var(--qs-text-muted)] transition-colors hover:text-[var(--qs-text)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   @click="handleRestoreBuiltInSample"
                 >
                   Restore sample
@@ -826,10 +826,10 @@ onBeforeUnmount(() => {
       <section aria-labelledby="section-subjects" class="min-w-0">
         <div class="flex items-baseline justify-between gap-4 pb-3">
           <div>
-            <h2 id="section-subjects" class="text-sm font-semibold tracking-tight text-[#141413]">
+            <h2 id="section-subjects" class="text-sm font-semibold tracking-tight text-[var(--qs-text)]">
               Subjects
             </h2>
-            <p class="mt-0.5 text-xs text-[#63635E] tabular-nums">
+            <p class="mt-0.5 text-xs text-[var(--qs-text-muted)] tabular-nums">
               {{ activeSubjects.length }} active · {{ scroller.queueLength.value }} queued ·
               {{ scroller.totalSorted.value }} sorted
             </p>
@@ -838,12 +838,12 @@ onBeforeUnmount(() => {
             <button
               v-if="activeSubjects.length >= 2"
               type="button"
-              class="min-h-[44px] rounded-lg px-2 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] cursor-pointer whitespace-nowrap"
+              class="min-h-[44px] rounded-lg px-2 text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] cursor-pointer whitespace-nowrap"
               @click="handleEqualizeShares"
             >
               Equalize shares
             </button>
-            <span class="font-mono text-xs text-[#63635E] tabular-nums">
+            <span class="font-mono text-xs text-[var(--qs-text-muted)] tabular-nums">
               {{ subjects.length }} {{ subjects.length === 1 ? 'subject' : 'subjects' }}
             </span>
           </div>
@@ -852,21 +852,21 @@ onBeforeUnmount(() => {
         <!-- Empty State -->
         <div
           v-if="subjects.length === 0"
-          class="flex flex-col items-center justify-center rounded-2xl border border-[#E5E5E0] bg-white px-6 py-14 text-center"
+          class="flex flex-col items-center justify-center rounded-[var(--qs-radius)] border border-[var(--qs-border)] bg-[var(--qs-surface)] px-6 py-14 text-center"
         >
-          <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F1F1ED] text-[#52524E]">
+          <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--qs-surface-muted)] text-[var(--qs-text-muted)]">
             <FolderArchive class="h-5 w-5" />
           </div>
-          <h3 class="mt-4 font-display text-base font-semibold tracking-tight text-[#141413]">
+          <h3 class="mt-4 font-display text-base font-semibold tracking-tight text-[var(--qs-text)]">
             No decks imported yet
           </h3>
-          <p class="mt-1.5 max-w-md text-xs leading-relaxed text-[#63635E]">
+          <p class="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--qs-text-muted)]">
             Import a .zip deck archive to validate and register it, or pull a deck from your dev server for a test session.
           </p>
           <button
             type="button"
             :disabled="importingZip"
-            class="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:opacity-50 cursor-pointer"
+            class="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--qs-accent)] px-4 text-xs font-medium text-[var(--qs-accent-text)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
             @click="openZipPicker"
           >
             <Upload class="h-4 w-4" />
@@ -879,20 +879,20 @@ onBeforeUnmount(() => {
           <article
             v-for="subject in subjects"
             :key="subject.id"
-            class="rounded-2xl border border-[#E5E5E0] bg-white transition-opacity"
+            class="rounded-[var(--qs-radius)] border border-[var(--qs-border)] bg-[var(--qs-surface)] transition-opacity"
             :class="subject.excluded !== 0 ? 'opacity-65' : 'opacity-100'"
           >
             <div class="flex flex-col gap-4 p-5">
               <!-- Subject Header Row -->
               <div class="flex items-start justify-between gap-4">
                 <div class="min-w-0">
-                  <h3 class="font-display text-base font-semibold tracking-tight text-[#141413] truncate">
+                  <h3 class="font-display text-base font-semibold tracking-tight text-[var(--qs-text)] truncate">
                     {{ subject.name || subject.id }}
                   </h3>
-                  <p v-if="subject.description" class="mt-0.5 text-xs text-[#63635E]">
+                  <p v-if="subject.description" class="mt-0.5 text-xs text-[var(--qs-text-muted)]">
                     {{ subject.description }}
                   </p>
-                  <p class="mt-2 font-mono text-[11px] text-[#7A7A73] tabular-nums break-all">
+                  <p class="mt-2 font-mono text-[11px] text-[var(--qs-text-muted)] tabular-nums break-all">
                     v{{ subject.version }} · Time {{ timeSharePercent(subject) }}% ·
                     Sessions {{ sessionSharePercent(subject) }}% ·
                     {{ subject.sessions.length }} sessions · {{ formatTotalStudyMinutes(subject) }} ·
@@ -902,7 +902,7 @@ onBeforeUnmount(() => {
 
                 <!-- Include / Exclude Switch -->
                 <div class="flex items-center gap-2 shrink-0">
-                  <span class="text-xs text-[#63635E]">
+                  <span class="text-xs text-[var(--qs-text-muted)]">
                     {{ subject.excluded !== 0 ? 'Excluded' : 'Active' }}
                   </span>
                   <button
@@ -910,15 +910,15 @@ onBeforeUnmount(() => {
                     role="switch"
                     :aria-checked="subject.excluded === 0"
                     :aria-label="`Toggle ${subject.name || subject.id} in session`"
-                    class="relative inline-flex min-h-[44px] min-w-[52px] items-center justify-end px-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] cursor-pointer"
+                    class="relative inline-flex min-h-[44px] min-w-[52px] items-center justify-end px-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] cursor-pointer"
                     @click="handleToggleExcluded(subject)"
                   >
                     <span
                       class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-150"
-                      :class="subject.excluded === 0 ? 'bg-[#141413]' : 'bg-[#D8D8D2]'"
+                      :class="subject.excluded === 0 ? 'bg-[var(--qs-accent)]' : 'bg-[var(--qs-border)]'"
                     >
                       <span
-                        class="inline-block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform duration-150"
+                        class="inline-block h-4.5 w-4.5 rounded-full bg-[var(--qs-surface)] shadow-xs transition-transform duration-150"
                         :class="subject.excluded === 0 ? 'translate-x-[22px]' : 'translate-x-[3px]'"
                       />
                     </span>
@@ -927,16 +927,16 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- Scheduling Sliders -->
-              <div class="grid grid-cols-1 gap-4 border-t border-[#EAEAE5] pt-3.5 sm:grid-cols-2">
+              <div class="grid grid-cols-1 gap-4 border-t border-[var(--qs-border)] pt-3.5 sm:grid-cols-2">
                 <div>
                   <div class="flex items-center justify-between gap-2">
                     <label
                       :for="`time-share-${subject.id}`"
-                      class="text-xs font-medium text-[#52524E]"
+                      class="text-xs font-medium text-[var(--qs-text-muted)]"
                     >
                       Time share
                     </label>
-                    <span class="font-mono text-xs text-[#141413] tabular-nums">
+                    <span class="font-mono text-xs text-[var(--qs-text)] tabular-nums">
                       {{ timeSharePercent(subject) }}%
                     </span>
                   </div>
@@ -948,7 +948,7 @@ onBeforeUnmount(() => {
                     step="1"
                     :disabled="subject.excluded !== 0 || activeSubjects.length <= 1"
                     :value="timeSharePercent(subject)"
-                    class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    class="mt-2 h-2 w-full accent-[var(--qs-accent)] disabled:cursor-not-allowed cursor-pointer"
                     @input="handleShareInput(subject, 'timeProportion', $event)"
                     @change="handleShareChange(subject, 'timeProportion', $event)"
                   />
@@ -958,11 +958,11 @@ onBeforeUnmount(() => {
                   <div class="flex items-center justify-between gap-2">
                     <label
                       :for="`session-share-${subject.id}`"
-                      class="text-xs font-medium text-[#52524E]"
+                      class="text-xs font-medium text-[var(--qs-text-muted)]"
                     >
                       Session share
                     </label>
-                    <span class="font-mono text-xs text-[#141413] tabular-nums">
+                    <span class="font-mono text-xs text-[var(--qs-text)] tabular-nums">
                       {{ sessionSharePercent(subject) }}%
                     </span>
                   </div>
@@ -974,7 +974,7 @@ onBeforeUnmount(() => {
                     step="1"
                     :disabled="subject.excluded !== 0 || activeSubjects.length <= 1"
                     :value="sessionSharePercent(subject)"
-                    class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    class="mt-2 h-2 w-full accent-[var(--qs-accent)] disabled:cursor-not-allowed cursor-pointer"
                     @input="handleShareInput(subject, 'sessionProportion', $event)"
                     @change="handleShareChange(subject, 'sessionProportion', $event)"
                   />
@@ -984,11 +984,11 @@ onBeforeUnmount(() => {
                   <div class="flex items-center justify-between gap-2">
                     <label
                       :for="`duration-${subject.id}`"
-                      class="text-xs font-medium text-[#52524E]"
+                      class="text-xs font-medium text-[var(--qs-text-muted)]"
                     >
                       Session length
                     </label>
-                    <span class="font-mono text-xs text-[#141413] tabular-nums">
+                    <span class="font-mono text-xs text-[var(--qs-text)] tabular-nums">
                       {{ Math.max(1, Math.round(subject.sessionDurationMs / 60_000)) }} min
                     </span>
                   </div>
@@ -1000,7 +1000,7 @@ onBeforeUnmount(() => {
                     step="1"
                     :disabled="subject.excluded !== 0"
                     :value="Math.max(1, Math.round(subject.sessionDurationMs / 60_000))"
-                    class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    class="mt-2 h-2 w-full accent-[var(--qs-accent)] disabled:cursor-not-allowed cursor-pointer"
                     @input="applySessionMinutesPreview(subject, $event)"
                     @change="handleSessionMinutesChange(subject, $event)"
                   />
@@ -1010,11 +1010,11 @@ onBeforeUnmount(() => {
                   <div class="flex items-center justify-between gap-2">
                     <label
                       :for="`lambda-${subject.id}`"
-                      class="text-xs font-medium text-[#52524E]"
+                      class="text-xs font-medium text-[var(--qs-text-muted)]"
                     >
                       Time vs. session (λ)
                     </label>
-                    <span class="font-mono text-xs text-[#141413] tabular-nums">
+                    <span class="font-mono text-xs text-[var(--qs-text)] tabular-nums">
                       {{ subject.lambda.toFixed(2) }}
                     </span>
                   </div>
@@ -1026,11 +1026,11 @@ onBeforeUnmount(() => {
                     step="0.05"
                     :disabled="subject.excluded !== 0"
                     :value="subject.lambda"
-                    class="mt-2 h-2 w-full accent-[#141413] disabled:cursor-not-allowed cursor-pointer"
+                    class="mt-2 h-2 w-full accent-[var(--qs-accent)] disabled:cursor-not-allowed cursor-pointer"
                     @input="applyLambdaPreview(subject, $event)"
                     @change="handleLambdaChange(subject, $event)"
                   />
-                  <div class="mt-1 flex items-center justify-between text-[10px] text-[#7A7A73]">
+                  <div class="mt-1 flex items-center justify-between text-[10px] text-[var(--qs-text-muted)]">
                     <span>Sessions</span>
                     <span>Time</span>
                   </div>
@@ -1038,12 +1038,12 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- Footer Actions -->
-              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[#EAEAE5] pt-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--qs-border)] pt-3">
                 <div class="flex flex-wrap items-center gap-1">
                   <button
                     v-if="hasSettingsById[subject.id]"
                     type="button"
-                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#F1F1ED] px-3 text-xs font-medium text-[#141413] transition-colors hover:bg-[#E5E5E0] cursor-pointer whitespace-nowrap"
+                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[var(--qs-surface-muted)] px-3 text-xs font-medium text-[var(--qs-text)] transition-opacity hover:opacity-85 cursor-pointer whitespace-nowrap"
                     @click="openDeckSettings(subject.id)"
                   >
                     <SlidersHorizontal class="h-3.5 w-3.5 shrink-0" />
@@ -1052,7 +1052,7 @@ onBeforeUnmount(() => {
 
                   <button
                     type="button"
-                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F7F7F5] hover:text-[#141413] cursor-pointer whitespace-nowrap"
+                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] cursor-pointer whitespace-nowrap"
                     @click="toggleStateInspector(subject.id)"
                   >
                     <ChevronUp v-if="expandedStateIds[subject.id]" class="h-3.5 w-3.5" />
@@ -1064,7 +1064,7 @@ onBeforeUnmount(() => {
                     v-if="scroller.workers.value[subject.id]"
                     type="button"
                     :disabled="Boolean(reloadingIds[subject.id])"
-                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#F7F7F5] hover:text-[#141413] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                     @click="handleReloadWorker(subject.id)"
                   >
                     <RotateCw
@@ -1078,7 +1078,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   :disabled="busy"
-                  class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#9E2A21] transition-colors hover:bg-[#FEF4F3] disabled:opacity-50 cursor-pointer"
+                  class="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--qs-danger)] transition-colors hover:bg-[var(--qs-surface-muted)] disabled:opacity-50 cursor-pointer"
                   @click="handleRemoveSubject(subject)"
                 >
                   <Trash2 class="h-3.5 w-3.5" />
@@ -1089,9 +1089,9 @@ onBeforeUnmount(() => {
               <!-- Expandable Persisted State JSON -->
               <div
                 v-if="expandedStateIds[subject.id]"
-                class="overflow-x-auto rounded-xl border border-[#EAEAE5] bg-[#F7F7F5] p-3.5"
+                class="overflow-x-auto rounded-xl border border-[var(--qs-border)] bg-[var(--qs-bg)] p-3.5"
               >
-                <pre class="font-mono text-[11px] leading-relaxed text-[#343430]">{{
+                <pre class="font-mono text-[11px] leading-relaxed text-[var(--qs-text)]">{{
                   formatStateJson(subject.stateJson)
                 }}</pre>
               </div>

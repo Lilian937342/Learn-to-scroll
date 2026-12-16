@@ -5,6 +5,10 @@ import {
   ensureDataServiceWorkerReady,
   normalizeDataRelativePath,
 } from '@/services/dataServiceWorker';
+import {
+  getSharedStylesheetCss,
+  SHARED_STYLE_ELEMENT_ID,
+} from '@/services/themeStylesheet';
 
 export const DEFAULT_MAX_ANCESTOR_DEPTH = 2;
 
@@ -143,17 +147,67 @@ function serializeHtmlDocument(doc: Document): string {
   return `${doctype}\n${doc.documentElement.outerHTML}`;
 }
 
-function setDocumentBaseHref(doc: Document, baseUrl: string): void {
+function setDocumentBaseHref(doc: Document, baseUrl: string): HTMLElement {
   const href = ensureTrailingSlash(baseUrl);
   const existingBase = doc.head.querySelector('base');
   if (existingBase) {
     existingBase.setAttribute('href', href);
-    return;
+    return existingBase as HTMLElement;
   }
 
   const baseEl = doc.createElement('base');
   baseEl.setAttribute('href', href);
   doc.head.insertBefore(baseEl, doc.head.firstChild);
+  return baseEl;
+}
+
+function injectSharedThemeStylesheet(
+  doc: Document,
+  anchorNode: Node,
+  context: 'card' | 'settings',
+): void {
+  doc.documentElement.setAttribute('data-qs-context', context);
+
+  const existing = doc.getElementById(SHARED_STYLE_ELEMENT_ID);
+  const css = sanitizeInlineStyle(getSharedStylesheetCss());
+  if (existing) {
+    existing.textContent = `\n${css}\n`;
+    return;
+  }
+
+  const styleEl = doc.createElement('style');
+  styleEl.id = SHARED_STYLE_ELEMENT_ID;
+  styleEl.textContent = `\n${css}\n`;
+  if (anchorNode.nextSibling) {
+    doc.head.insertBefore(styleEl, anchorNode.nextSibling);
+  } else {
+    doc.head.appendChild(styleEl);
+  }
+}
+
+function buildSharedThemeSyncScriptCode(): string {
+  return `(function(){
+  var STYLE_ID = '${SHARED_STYLE_ELEMENT_ID}';
+  window.addEventListener('message', function(ev) {
+    var msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.action !== 'stylesheet' && msg.event !== 'stylesheet') return;
+    var css = msg.payload && typeof msg.payload.css === 'string' ? msg.payload.css : null;
+    if (css === null) return;
+    var el = document.getElementById(STYLE_ID);
+    if (!el) {
+      el = document.createElement('style');
+      el.id = STYLE_ID;
+      var base = document.head.querySelector('base');
+      if (base && base.nextSibling) {
+        document.head.insertBefore(el, base.nextSibling);
+      } else {
+        document.head.insertBefore(el, document.head.firstChild);
+      }
+    }
+    el.textContent = css;
+  });
+})();`;
 }
 
 /**
@@ -420,11 +474,13 @@ function assembleDocumentBlob(
     flipSide?: 'front' | 'back';
     lockScroll?: boolean;
     useSwScriptUrls?: boolean;
+    context?: 'card' | 'settings';
   } = {},
 ): Blob {
   const { doc, styleNodes, scriptNodes } = parsed;
 
-  setDocumentBaseHref(doc, baseUrl);
+  const baseEl = setDocumentBaseHref(doc, baseUrl);
+  injectSharedThemeStylesheet(doc, baseEl, options.context ?? (options.lockScroll === false ? 'settings' : 'card'));
 
   for (const { el, path } of styleNodes) {
     const css = textByPath.get(path);
@@ -461,6 +517,10 @@ function assembleDocumentBlob(
       el.replaceWith(inlineScript);
     }
   }
+
+  const themeSyncScript = doc.createElement('script');
+  themeSyncScript.textContent = `\n${buildSharedThemeSyncScriptCode()}\n`;
+  doc.body.appendChild(themeSyncScript);
 
   if (options.flipSide) {
     const flipScript = doc.createElement('script');

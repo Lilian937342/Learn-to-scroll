@@ -9,9 +9,9 @@
 @layer base {
   html,
   body {
-    font-family: var(--font-sans);
-    background-color: #f7f7f5;
-    color: #141413;
+    font-family: var(--qs-font-sans, var(--font-sans));
+    background-color: var(--qs-bg, #f7f7f5);
+    color: var(--qs-text, #141413);
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
@@ -20,7 +20,7 @@
   h2,
   h3,
   h4 {
-    font-family: var(--font-display);
+    font-family: var(--qs-font-display, var(--font-display));
   }
 }
 

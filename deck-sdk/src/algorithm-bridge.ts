@@ -9,6 +9,7 @@
  *  - Automatic waiting for `bridgeId` before sending worker -> host RPCs
  *  - SQLite proxy + 1-line Drizzle ORM (`drizzle-orm/sqlite-proxy`) adapter
  *  - Reading, replacing, and patching the deck's persisted JSON `state` in the host database
+ *  - Querying and subscribing to host audio mute transitions (`getVolume` / `onVolume`)
  */
 
 export type ReviewRating = 1 | 2 | 3 | 4;
@@ -64,6 +65,11 @@ export interface ReviewRequestPayload<
   hasBack: boolean;
 }
 
+export interface VolumeStatePayload {
+  /** True when audio is muted, false when sound is enabled. Exact volume level is never exposed. */
+  muted: boolean;
+}
+
 export type UrgencyResult = number | { urgency: number };
 export type QueueResult = DeckCard[] | { queue: DeckCard[] };
 
@@ -95,6 +101,8 @@ export interface WorkerBridgeOptions<
   onQueue?: (payload: QueueRequestPayload) => QueueResult | Promise<QueueResult>;
   /** Persist a card review (`rating` 1..4 + flip metadata + optional `card.endState`). */
   onReview?: (payload: ReviewRequestPayload) => unknown | Promise<unknown>;
+  /** Called ONLY when the host transitions between muted (`true`) and unmuted/sound (`false`). */
+  onVolume?: (payload: VolumeStatePayload) => void | Promise<void>;
   /** Automatically attach `self.onmessage` (default: `false` so you can bind manually if preferred). */
   autoAttach?: boolean;
 }
@@ -117,10 +125,15 @@ export function createWorkerBridge<
   TState extends Record<string, unknown> = Record<string, unknown>,
 >(options: WorkerBridgeOptions<TState> = {}) {
   const pending = new Map<string, PendingHostRequest>();
+  const volumeListeners = new Set<(payload: VolumeStatePayload) => void | Promise<void>>();
+  if (options.onVolume) {
+    volumeListeners.add(options.onVolume);
+  }
 
   let bridgeId = '';
   let subjectId = '';
   let currentState = {} as TState;
+  let mutedState: boolean | null = null;
   let isReady = false;
   let resolveReady!: (payload: WorkerStatePayload<TState>) => void;
 
@@ -203,6 +216,29 @@ export function createWorkerBridge<
     return { ...currentState };
   };
 
+  /**
+   * Queries the host for the current mute state (`{ muted: boolean }`).
+   * Exact volume level is intentionally never exposed.
+   */
+  const getVolume = async (): Promise<VolumeStatePayload> => {
+    const response = await requestHost<VolumeStatePayload>('volume');
+    const muted = Boolean(response?.muted);
+    mutedState = muted;
+    return { muted };
+  };
+
+  /**
+   * Subscribes to host mute transitions. Fires ONLY when transitioning between muted and sound.
+   */
+  const onVolume = (
+    listener: (payload: VolumeStatePayload) => void | Promise<void>,
+  ): (() => void) => {
+    volumeListeners.add(listener);
+    return () => {
+      volumeListeners.delete(listener);
+    };
+  };
+
   const onmessage = async (message: MessageEvent<WorkerMessage>): Promise<void> => {
     const msg = message.data;
     if (!isPlainRecord(msg)) return;
@@ -257,6 +293,15 @@ export function createWorkerBridge<
       }
 
       await options.onState?.(statePayload, bridgeId);
+      return;
+    }
+
+    if (action === 'volume') {
+      const volumePayload: VolumeStatePayload = { muted: Boolean(payload.muted) };
+      mutedState = volumePayload.muted;
+      for (const listener of volumeListeners) {
+        await listener(volumePayload);
+      }
       return;
     }
 
@@ -320,6 +365,9 @@ export function createWorkerBridge<
     setState: updateState,
     updateState,
     patchState,
+    getVolume,
+    onVolume,
+    isMuted: () => mutedState,
     sql,
     getBridgeId: () => bridgeId,
     getSubjectId: () => subjectId,

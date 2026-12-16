@@ -4,11 +4,12 @@ import { RouterLink } from 'vue-router';
 import {
   AlertCircle,
   FolderArchive,
-  Layers,
   RefreshCw,
   RotateCcw,
   Settings,
   SlidersHorizontal,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-vue-next';
 import BucketPanel from '@/components/BucketPanel.vue';
@@ -17,10 +18,12 @@ import { useScroller } from '@/composables/useScroller';
 import { useSettings } from '@/composables/useSettings';
 import { hasDeckSettingsApp } from '@/services/iframeLoader';
 import { registerBackInterceptor } from '@/services/navigation';
+import { useVolume } from '@/services/volumeState';
 import type { SwipeDirection } from '@/types/card';
 
 const scroller = useScroller();
 const { getDirectionMeta } = useSettings();
+const { isMuted, toggleMuted } = useVolume();
 const cardStackRef = ref<{
   triggerSwipe: (direction: SwipeDirection) => void;
   flipTopCard: () => boolean;
@@ -159,22 +162,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex min-h-[100dvh] flex-col bg-[#F7F7F5] text-[#141413]">
+  <div class="flex min-h-[100dvh] flex-col bg-[var(--qs-bg)] text-[var(--qs-text)]">
     <!-- Compact Top Bar (<= 56px, respects mobile safe area & 15% sticky cap) -->
     <header
-      class="sticky top-0 z-30 border-b border-[#EAEAE5] bg-[#F7F7F5]/90 backdrop-blur-md pt-safe"
+      class="sticky top-0 z-30 border-b border-[var(--qs-border)] bg-[var(--qs-bg)]/90 backdrop-blur-md pt-safe"
     >
       <div class="mx-auto flex h-14 w-full max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-8">
-        <!-- Zone 1: Clean single-line wordmark -->
-
-
         <!-- Zone 2: Quiet inline progress summary on desktop -->
-        <div class="hidden items-center gap-2 text-xs text-[#63635E] md:flex">
+        <div class="hidden items-center gap-2 text-xs text-[var(--qs-text-muted)] md:flex">
           <template v-if="scroller.isTestSession.value">
-            <span class="font-semibold text-[#1D4ED8]">Test session</span>
+            <span class="font-semibold text-[var(--qs-info)]">Test session</span>
             <span aria-hidden="true">·</span>
           </template>
-          <span v-if="scroller.currentSubject.value" class="font-medium text-[#141413]">
+          <span v-if="scroller.currentSubject.value" class="font-medium text-[var(--qs-text)]">
             {{ scroller.currentSubject.value.name || scroller.currentSubject.value.id }}
           </span>
           <span v-if="scroller.currentSubject.value" aria-hidden="true">·</span>
@@ -190,12 +190,12 @@ onBeforeUnmount(() => {
           </template>
         </div>
 
-        <!-- Zone 3: Contextual actions + Decks & Settings navigation -->
-        <div class="flex items-center gap-1.5 shrink-0">
+        <!-- Zone 3: Contextual actions + Audio Mute + Decks & Settings navigation -->
+        <div class="ml-auto flex items-center gap-1.5 shrink-0">
           <button
             v-if="scroller.isTestSession.value"
             type="button"
-            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-xs font-medium text-[#1D4ED8] transition-colors hover:bg-[#DBEAFE] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] whitespace-nowrap shrink-0 cursor-pointer"
+            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--qs-info)] bg-[var(--qs-surface)] px-3 text-xs font-medium text-[var(--qs-info)] transition-colors hover:bg-[var(--qs-surface-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] whitespace-nowrap shrink-0 cursor-pointer"
             @click="handleExitTestSession"
           >
             <X class="h-3.5 w-3.5 shrink-0" />
@@ -205,18 +205,35 @@ onBeforeUnmount(() => {
           <button
             v-if="scroller.canUndo.value"
             type="button"
-            class="hidden min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:inline-flex whitespace-nowrap shrink-0 cursor-pointer"
+            class="hidden min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] sm:inline-flex whitespace-nowrap shrink-0 cursor-pointer"
             @click="handleUndo"
           >
             <RotateCcw class="h-3.5 w-3.5" />
             <span>Undo</span>
           </button>
 
+          <button
+            type="button"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] sm:px-3 whitespace-nowrap shrink-0 cursor-pointer"
+            :class="
+              isMuted
+                ? 'bg-[var(--qs-surface-muted)] text-[var(--qs-danger)]'
+                : 'text-[var(--qs-text-muted)] hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)]'
+            "
+            :aria-pressed="isMuted"
+            :aria-label="isMuted ? 'Unmute deck audio' : 'Mute deck audio'"
+            :title="isMuted ? 'Audio muted (click to unmute)' : 'Audio on (click to mute)'"
+            @click="toggleMuted"
+          >
+            <VolumeX v-if="isMuted" class="h-4 w-4 shrink-0" />
+            <Volume2 v-else class="h-4 w-4 shrink-0" />
+            <span class="hidden sm:inline">{{ isMuted ? 'Muted' : 'Sound' }}</span>
+          </button>
 
           <RouterLink
             v-if="scroller.currentSubject.value && activeDeckHasSettings"
             :to="{ name: 'deck-settings', params: { subjectId: scroller.currentSubject.value.id } }"
-            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:px-3 whitespace-nowrap shrink-0"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] sm:px-3 whitespace-nowrap shrink-0"
             aria-label="Open deck dashboard"
           >
             <SlidersHorizontal class="h-4 w-4 shrink-0" />
@@ -225,7 +242,7 @@ onBeforeUnmount(() => {
 
           <RouterLink
             :to="{ name: 'decks' }"
-            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:px-3 whitespace-nowrap shrink-0"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] sm:px-3 whitespace-nowrap shrink-0"
             aria-label="Open decks"
           >
             <FolderArchive class="h-4 w-4 shrink-0" />
@@ -234,7 +251,7 @@ onBeforeUnmount(() => {
 
           <RouterLink
             :to="{ name: 'settings' }"
-            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[#52524E] transition-colors hover:bg-[#EAEAE5] hover:text-[#141413] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#141413] sm:px-3 whitespace-nowrap shrink-0"
+            class="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-[var(--qs-text-muted)] transition-colors hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--qs-accent)] sm:px-3 whitespace-nowrap shrink-0"
             aria-label="Open settings"
           >
             <Settings class="h-4 w-4 shrink-0" />
@@ -263,12 +280,12 @@ onBeforeUnmount(() => {
         <!-- Error / Loading / Empty State -->
         <div
           v-else
-          class="my-auto flex max-w-sm flex-col items-center rounded-2xl border border-[#E5E5E0] bg-white px-6 py-10 text-center"
+          class="my-auto flex max-w-sm flex-col items-center rounded-[var(--qs-radius)] border border-[var(--qs-border)] bg-[var(--qs-surface)] px-6 py-10 text-center"
         >
-          <AlertCircle v-if="scroller.error.value" class="h-6 w-6 text-[#9E2A21]" />
-          <FolderArchive v-else class="h-6 w-6 text-[#63635E]" />
+          <AlertCircle v-if="scroller.error.value" class="h-6 w-6 text-[var(--qs-danger)]" />
+          <FolderArchive v-else class="h-6 w-6 text-[var(--qs-text-muted)]" />
 
-          <h2 class="mt-3 font-display text-base font-semibold tracking-tight text-[#141413]">
+          <h2 class="mt-3 font-display text-base font-semibold tracking-tight text-[var(--qs-text)]">
             {{
               scroller.error.value
                 ? 'Worker queue unavailable'
@@ -278,7 +295,7 @@ onBeforeUnmount(() => {
             }}
           </h2>
 
-          <p class="mt-1.5 text-xs leading-relaxed text-[#63635E]">
+          <p class="mt-1.5 text-xs leading-relaxed text-[var(--qs-text-muted)]">
             {{
               scroller.error.value
                 ? scroller.error.value
@@ -292,7 +309,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               :disabled="scroller.loading.value"
-              class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#141413] px-4 text-xs font-medium text-white transition-colors hover:bg-[#2A2A28] disabled:opacity-50 cursor-pointer"
+              class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--qs-accent)] px-4 text-xs font-medium text-[var(--qs-accent-text)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
               @click="handleReloadQueue"
             >
               <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': scroller.loading.value }" />
@@ -301,7 +318,7 @@ onBeforeUnmount(() => {
 
             <RouterLink
               :to="{ name: 'decks' }"
-              class="inline-flex min-h-[44px] items-center rounded-xl border border-[#E2E2DC] bg-white px-4 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F7F7F5]"
+              class="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--qs-border)] bg-[var(--qs-surface)] px-4 text-xs font-medium text-[var(--qs-text)] transition-colors hover:bg-[var(--qs-surface-muted)]"
             >
               Open Decks
             </RouterLink>
@@ -311,7 +328,7 @@ onBeforeUnmount(() => {
 
       <!-- Desktop Side Inspector -->
       <aside
-        class="hidden border-l border-[#EAEAE5] bg-white lg:sticky lg:top-14 lg:block lg:h-[calc(100dvh-3.5rem)]"
+        class="hidden border-l border-[var(--qs-border)] bg-[var(--qs-surface)] lg:sticky lg:top-14 lg:block lg:h-[calc(100dvh-3.5rem)]"
         aria-label="Sorted card piles"
       >
         <BucketPanel
@@ -341,13 +358,13 @@ onBeforeUnmount(() => {
         @click.self="mobileSheetOpen = false"
       >
         <div
-          class="relative flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white pb-safe shadow-2xl"
+          class="relative flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-[var(--qs-surface)] pb-safe shadow-2xl"
         >
           <div class="flex items-center justify-between px-5 pt-3 pb-1">
-            <div class="mx-auto h-1 w-10 rounded-full bg-[#D8D8D2]" aria-hidden="true" />
+            <div class="mx-auto h-1 w-10 rounded-full bg-[var(--qs-border)]" aria-hidden="true" />
             <button
               type="button"
-              class="absolute top-2.5 right-3 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[#63635E] hover:bg-[#F1F1ED] hover:text-[#141413] cursor-pointer"
+              class="absolute top-2.5 right-3 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--qs-text-muted)] hover:bg-[var(--qs-surface-muted)] hover:text-[var(--qs-text)] cursor-pointer"
               aria-label="Close sorted piles"
               @click="mobileSheetOpen = false"
             >

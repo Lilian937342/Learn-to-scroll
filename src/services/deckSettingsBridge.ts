@@ -4,6 +4,16 @@ import type { AlgorithmBridge } from '@/services/algoBridge';
 import { triggerHapticFeedback } from '@/services/capacitor';
 import { LocalDatabase, type LocalSqlMethod } from '@/services/localDatabase';
 import { toPlainClone } from '@/services/requestHandler';
+import {
+  getSharedStylesheetPayload,
+  onThemeStylesheetChange,
+  type SharedStylesheetPayload,
+} from '@/services/themeStylesheet';
+import {
+  getVolumeState,
+  onVolumeMuteChange,
+  type VolumeStatePayload,
+} from '@/services/volumeState';
 
 export interface DeckSettingsBridgeOptions {
   subjectId: string;
@@ -81,6 +91,8 @@ export class DeckSettingsBridge {
   private stateSnapshot: Record<string, unknown>;
   private ownedLocalDb: LocalDatabase | null = null;
   private dbLoadPromise: Promise<LocalDatabase | null> | null = null;
+  private unsubscribeVolume: (() => void) | null = null;
+  private unsubscribeStylesheet: (() => void) | null = null;
   private disposed = false;
 
   constructor(options: DeckSettingsBridgeOptions) {
@@ -97,6 +109,13 @@ export class DeckSettingsBridge {
     this.stateSnapshot = isPlainRecord(options.initialState)
       ? { ...toPlainClone(options.initialState) }
       : {};
+
+    this.unsubscribeVolume = onVolumeMuteChange((payload) => {
+      this.pushVolumeToIframe(payload);
+    });
+    this.unsubscribeStylesheet = onThemeStylesheetChange((payload) => {
+      this.pushStylesheetToIframe(payload);
+    });
 
     if (typeof window !== 'undefined') {
       window.addEventListener('message', this.boundWindowMessageHandler);
@@ -154,6 +173,30 @@ export class DeckSettingsBridge {
           isTestDeck: this.isTestDeck,
           state: this.stateSnapshot,
         },
+      }),
+      '*',
+    );
+  }
+
+  pushVolumeToIframe(payload: VolumeStatePayload = getVolumeState()): void {
+    if (!this.iframe?.contentWindow || this.disposed) return;
+    this.iframe.contentWindow.postMessage(
+      toPlainClone({
+        action: 'volume',
+        event: 'volume',
+        payload: { muted: payload.muted },
+      }),
+      '*',
+    );
+  }
+
+  pushStylesheetToIframe(payload: SharedStylesheetPayload = getSharedStylesheetPayload()): void {
+    if (!this.iframe?.contentWindow || this.disposed) return;
+    this.iframe.contentWindow.postMessage(
+      toPlainClone({
+        action: 'stylesheet',
+        event: 'stylesheet',
+        payload,
       }),
       '*',
     );
@@ -330,6 +373,31 @@ export class DeckSettingsBridge {
         return;
       }
 
+      case 'volume':
+      case 'getVolume':
+      case 'volume:get': {
+        const volumePayload = getVolumeState();
+        if (requestId) {
+          this.replyToIframe(requestId, volumePayload);
+        } else {
+          this.pushVolumeToIframe(volumePayload);
+        }
+        return;
+      }
+
+      case 'stylesheet':
+      case 'getStylesheet':
+      case 'theme':
+      case 'getTheme': {
+        const sheetPayload = getSharedStylesheetPayload();
+        if (requestId) {
+          this.replyToIframe(requestId, sheetPayload);
+        } else {
+          this.pushStylesheetToIframe(sheetPayload);
+        }
+        return;
+      }
+
       default:
         if (requestId) {
           this.replyToIframe(requestId, null, `Unsupported deck settings action "${action}"`);
@@ -340,6 +408,10 @@ export class DeckSettingsBridge {
   dispose(): void {
     this.disposed = true;
     this.iframe = null;
+    this.unsubscribeVolume?.();
+    this.unsubscribeVolume = null;
+    this.unsubscribeStylesheet?.();
+    this.unsubscribeStylesheet = null;
     if (typeof window !== 'undefined') {
       window.removeEventListener('message', this.boundWindowMessageHandler);
     }
